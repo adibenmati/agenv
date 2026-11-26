@@ -139,6 +139,8 @@ tabs.init({
   tabBar,
   workspaceArea,
   termHolder,
+  scrollLeft: $("tab-scroll-left"),
+  scrollRight: $("tab-scroll-right"),
   onStatusUpdate(info) {
     sbName.textContent = info.name;
     sbCwd.textContent = short(info.cwd);
@@ -305,14 +307,8 @@ sessionsPanel.init({
   onMakeAgentFromConversation(id, cwd) { openAgentDialog({ sourceConversationId: id, cwd }); },
   onOpenSession(sid, meta, opts) {
     if (meta) tabs.setSessionMeta(sid, meta);
-    const existing = tabs.findWorkspaceBySession(sid);
-    if (existing) {
-      showTerminals();
-      tabs.switchToWorkspace(existing);
-    } else {
-      showTerminals();
-      tabs.createWorkspace(meta?.name || "Session " + sid, sid, meta);
-    }
+    showTerminals();
+    if (!tabs.revealSession(sid)) tabs.createWorkspace(meta?.name || "Session " + sid, sid, meta);
     // If continue-agent requested, send the command after connection
     if (opts && opts.continueAgent) {
       setTimeout(async () => {
@@ -449,9 +445,7 @@ function openAgentDialog(prefill) {
 async function openSessionTab(session) {
   showTerminals();
   tabs.setSessionMeta(session.id, session);
-  const existing = tabs.findWorkspaceBySession(session.id);
-  if (existing) tabs.switchToWorkspace(existing);
-  else await tabs.createWorkspace(session.name || "Session " + session.id, session.id, session);
+  if (!tabs.revealSession(session.id)) await tabs.createWorkspace(session.name || "Session " + session.id, session.id, session);
   sessionsPanel.refresh();
 }
 
@@ -1110,15 +1104,9 @@ $("dash-inner").addEventListener("click", async (e) => {
     const meta = (RT.sessions || []).find(s => s.id === sid);
     if (meta) tabs.setSessionMeta(sid, meta);
 
-    // Check if any existing workspace already has this session open — switch to it
-    const existingWs = tabs.findWorkspaceBySession(sid);
-    if (existingWs) {
-      showTerminals();
-      tabs.switchToWorkspace(existingWs);
-      return;
-    }
-
+    // Already open in a tab: go there and highlight it
     showTerminals();
+    if (tabs.revealSession(sid)) return;
     await tabs.createWorkspace(meta?.name || "Session " + sid, sid, meta);
     return;
   }
@@ -1879,7 +1867,11 @@ $("dash-inner").addEventListener("contextmenu", (e) => {
 // ---------------------------------------------------------------------------
 // Drag-and-drop file upload (like Cursor)
 // ---------------------------------------------------------------------------
+tabs.onBeforeOpen(showTerminals);
+
 workspaceArea.addEventListener("dragover", (e) => {
+  // A session or a tab: show which side of the pane it would split
+  if (tabs.handleWorkspaceDragOver(e)) { workspaceArea.classList.remove("drag-over"); return; }
   e.preventDefault();
   e.dataTransfer.dropEffect = "copy";
   workspaceArea.classList.add("drag-over");
@@ -1889,6 +1881,7 @@ workspaceArea.addEventListener("dragleave", (e) => {
   // Only remove when leaving the workspace area entirely
   if (!workspaceArea.contains(e.relatedTarget)) {
     workspaceArea.classList.remove("drag-over");
+    tabs.hideDropHint();
   }
 });
 
@@ -1896,23 +1889,22 @@ workspaceArea.addEventListener("drop", async (e) => {
   e.preventDefault();
   workspaceArea.classList.remove("drag-over");
 
-  // Session drag from sessions panel — open session as terminal tab
+  // A session or tab dropped on a pane splits that pane and shows the session there
+  if (tabs.handleWorkspaceDrop(e)) { sessionsPanel.refresh(); return; }
+
+  // Otherwise (not on a pane): open the session in its tab
   const sessionData = e.dataTransfer?.getData("text/agenv-session");
   if (sessionData) {
     try {
       const sess = JSON.parse(sessionData);
       if (sess && sess.id != null) {
         tabs.setSessionMeta(sess.id, sess);
-        const existing = tabs.findWorkspaceBySession(sess.id);
-        if (existing) {
-          tabs.switchToWorkspace(existing);
-        } else {
-          await tabs.createWorkspace(sess.name || "Session " + sess.id, sess.id, sess);
-        }
+        if (!tabs.revealSession(sess.id)) await tabs.createWorkspace(sess.name || "Session " + sess.id, sess.id, sess);
       }
     } catch {}
     return;
   }
+  if (tabs.isLayoutDrag(e)) return; // a tab dropped outside any pane
 
   // Internal file drag from sidebar explorer
   const internalPath = e.dataTransfer?.getData("text/agenv-path");

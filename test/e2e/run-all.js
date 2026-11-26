@@ -4,7 +4,7 @@
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const flows = ["hibernate", "groups", "claude-link", "agents", "routines"];
+const flows = ["hibernate", "groups", "claude-link", "agents", "routines", "session-layout"];
 const extra = process.argv.slice(2);
 let failed = 0;
 for (const name of flows) {
