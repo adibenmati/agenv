@@ -118,6 +118,30 @@ export function closeNode(root, paneId, setRoot) {
   return firstLeaf(sibling)?.paneId || null;
 }
 
+/**
+ * Put `node` (a leaf or a whole tree) next to the pane `targetPaneId`, on the given side of it:
+ * "left" | "right" | "top" | "bottom". The target pane is split in two. Returns false when the target is not found.
+ */
+export function insertBeside(root, targetPaneId, node, side, setRoot) {
+  const target = findLeafByPane(root, targetPaneId);
+  if (!target || !node) return false;
+  const [, parent, childIdx] = findNode(root, target.id);
+  const direction = side === "left" || side === "right" ? "h" : "v";
+  const first = side === "left" || side === "top";
+  const split = makeSplit(direction, 0.5, first ? node : target, first ? target : node);
+  if (!parent) setRoot(split);
+  else parent.children[childIdx] = split;
+  return true;
+}
+
+/** The side of a box a point is nearest to: "left" | "right" | "top" | "bottom". */
+export function nearestSide(rect, x, y) {
+  const dl = (x - rect.left) / rect.width, dr = (rect.right - x) / rect.width;
+  const dt = (y - rect.top) / rect.height, db = (rect.bottom - y) / rect.height;
+  const m = Math.min(dl, dr, dt, db);
+  return m === dl ? "left" : m === dr ? "right" : m === dt ? "top" : "bottom";
+}
+
 // ---------------------------------------------------------------------------
 // DOM rendering
 // ---------------------------------------------------------------------------
@@ -142,6 +166,7 @@ function renderNodeInto(node, parent, mounts) {
     const leafEl = document.createElement("div");
     leafEl.className = "pane-leaf";
     leafEl.dataset.paneId = node.paneId;
+    leafEl.dataset.sessionId = String(node.sessionId);
 
     const mountEl = document.createElement("div");
     mountEl.className = "terminal-mount";
@@ -151,6 +176,8 @@ function renderNodeInto(node, parent, mounts) {
     const headerEl = document.createElement("div");
     headerEl.className = "pane-header";
     headerEl.dataset.paneId = node.paneId;
+    headerEl.draggable = true; // drag it onto another pane, or onto the tab bar
+    headerEl.title = "Drag to move this session to another pane or to its own tab";
     leafEl.insertBefore(headerEl, mountEl);
 
     parent.appendChild(leafEl);

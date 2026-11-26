@@ -265,7 +265,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 .top-btn:hover{color:var(--text);background:rgba(255,255,255,.04)}
 .top-btn.split-btn{font-size:13px;width:32px}
 .top-btn.split-btn:hover{color:var(--accent)}
-#tab-bar{display:flex;flex:1;overflow-x:auto;height:100%;align-items:stretch;gap:0}
+#tab-bar{display:flex;flex:1;overflow-x:auto;height:100%;align-items:stretch;gap:0;position:relative;min-width:0}
 #tab-bar::-webkit-scrollbar{height:0}
 .tab{display:flex;align-items:center;gap:5px;padding:0 12px;color:var(--text2);font-size:11px;cursor:pointer;border:none;background:none;border-bottom:2px solid transparent;white-space:nowrap;user-select:none;flex-shrink:0;transition:all .15s;font-family:var(--font);height:100%}
 .tab:hover{color:var(--text);background:rgba(255,255,255,.03)}
@@ -277,6 +277,24 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 .tab-close{width:16px;height:16px;border-radius:3px;font-size:13px;line-height:16px;text-align:center;opacity:0;transition:opacity .1s}
 .tab:hover .tab-close{opacity:.4}
 .tab-close:hover{opacity:1!important;background:rgba(255,255,255,.1)}
+/* Tab bar arrows (shown only when some tabs don't fit) */
+.tab-scroll{width:26px;font-size:15px;position:relative}
+.tab-scroll.hidden{display:none}
+.tab-scroll:disabled{opacity:.25;cursor:default;background:none}
+.tab-scroll .tsc-n{position:absolute;top:4px;right:1px;font-size:8px;font-weight:700;color:var(--accent);line-height:1}
+/* Dragging tabs and sessions */
+.tab.dragging{opacity:.4}
+.tab.drop-before{box-shadow:inset 2px 0 0 var(--accent)}
+.tab.drop-after{box-shadow:inset -2px 0 0 var(--accent)}
+.tab.tab-flash{animation:tab-flash 1.4s ease-out}
+@keyframes tab-flash{0%,30%{background:rgba(88,166,255,.32);color:var(--text)}100%{background:rgba(88,166,255,.04)}}
+.pane-header[draggable=true]{cursor:grab}
+.pane-leaf.dragging{opacity:.55}
+.pane-leaf.pane-flash{animation:pane-flash 1.4s ease-out}
+@keyframes pane-flash{0%,30%{box-shadow:inset 0 0 0 2px var(--accent),inset 0 0 40px rgba(88,166,255,.25)}100%{box-shadow:none}}
+.pane-drop-hint{position:absolute;z-index:20;pointer-events:none;background:rgba(88,166,255,.16);border:2px dashed var(--accent);border-radius:4px;display:flex;align-items:center;justify-content:center;transition:left .08s,top .08s,width .08s,height .08s}
+.pane-drop-hint span{background:var(--accent);color:#fff;font-size:11px;font-weight:600;padding:3px 9px;border-radius:10px}
+@media (prefers-reduced-motion:reduce){.tab.tab-flash,.pane-leaf.pane-flash{animation-duration:.01s}.pane-drop-hint{transition:none}}
 
 /* ===== EDITOR AREA (workspace + bottom panel) ===== */
 #editor-area{flex:1;display:flex;flex-direction:column;overflow:hidden}
@@ -1229,7 +1247,9 @@ textarea.ask-msg{resize:vertical;font-family:var(--font)}
     <div id="main-content">
       <div id="top-bar">
         <button class="top-btn" id="home-btn" title="Dashboard (Ctrl+K)">&#8962;</button>
+        <button class="top-btn tab-scroll hidden" id="tab-scroll-left" aria-label="Scroll tabs left">&#8249;<span class="tsc-n"></span></button>
         <div id="tab-bar"></div>
+        <button class="top-btn tab-scroll hidden" id="tab-scroll-right" aria-label="Scroll tabs right">&#8250;<span class="tsc-n"></span></button>
         <button class="top-btn split-btn" id="split-h-btn" title="Split Right (Ctrl+Shift+D)">&#9646;&#9646;</button>
         <button class="top-btn split-btn" id="split-v-btn" title="Split Down (Ctrl+Shift+E)">&#9552;</button>
         <button class="top-btn" id="add-tab" title="New Tab">+</button>

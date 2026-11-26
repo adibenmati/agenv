@@ -4,7 +4,7 @@
 
 import { uid, tIcon, fname, esc, api } from "./util.js";
 import { groupColorOfSession } from "./sessions.js";
-import { makeLeaf, allLeaves, firstLeaf, leafCount, renderTree, splitNode, closeNode, initDividerResize, findNeighborPane, findLeafByPane } from "./layout.js";
+import { makeLeaf, allLeaves, firstLeaf, leafCount, renderTree, splitNode, closeNode, initDividerResize, findNeighborPane, findLeafByPane, insertBeside, nearestSide } from "./layout.js";
 import { createTerminal, destroyTerminal, focusTerminal, fitTerminal, fitAllTerminals, detachTerminal, reattachTerminal, getTerminal } from "./terminal.js";
 
 // Simple error display
@@ -30,11 +30,19 @@ let workspaceAreaEl = null;
 let termHolderEl = null;
 let statusBarUpdater = null;
 
+/** Panes one tab can hold. */
+export const MAX_PANES = 6;
+
+let scrollLeftBtn = null;
+let scrollRightBtn = null;
+
 export function init(els) {
   tabBarEl = els.tabBar;
   workspaceAreaEl = els.workspaceArea;
   termHolderEl = els.termHolder;
   statusBarUpdater = els.onStatusUpdate || null;
+  scrollLeftBtn = els.scrollLeft || null;
+  scrollRightBtn = els.scrollRight || null;
 
   initDividerResize(workspaceAreaEl, () => {
     const ws = getActiveWorkspace();
@@ -42,6 +50,9 @@ export function init(els) {
   }, () => {
     requestAnimationFrame(() => fitAllTerminals());
   });
+  initTabScroll();
+  initTabDrag();
+  initPaneDrag();
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +371,7 @@ export async function closeWorkspace(wsId) {
 export async function splitActivePane(direction) {
   const ws = getActiveWorkspace();
   if (!ws || !activePaneId) return;
-  if (leafCount(ws.rootNode) >= 6) return;
+  if (leafCount(ws.rootNode) >= MAX_PANES) { showError(`A tab holds up to ${MAX_PANES} panes. Open the session in a new tab instead.`); return; }
 
   const currentMeta = getSessionMeta(getTerminal(activePaneId)?.sessionId);
   let resp;
@@ -390,27 +401,7 @@ export async function splitActivePane(direction) {
 
   if (!newLeaf) return;
 
-  // Detach existing terminals before re-rendering
-  for (const leaf of allLeaves(ws.rootNode)) {
-    if (getTerminal(leaf.paneId)) {
-      detachTerminal(leaf.paneId, termHolderEl);
-    }
-  }
-
-  const mounts = renderTree(ws.rootNode, workspaceAreaEl);
-
-  for (const leaf of allLeaves(ws.rootNode)) {
-    const mount = mounts.get(leaf.paneId);
-    if (!mount) continue;
-
-    const existing = getTerminal(leaf.paneId);
-    if (existing) {
-      reattachTerminal(leaf.paneId, mount.mountEl);
-    } else {
-      createTerminal(leaf.paneId, leaf.sessionId, mount.mountEl);
-    }
-    updatePaneHeader(leaf.paneId, mount.headerEl, leaf.sessionId);
-  }
+  mountWorkspace(ws);
 
   activePaneId = newPaneId;
   ws.activePaneId = activePaneId;
@@ -441,25 +432,7 @@ export function closeActivePane() {
   // Do NOT delete the server-side session — it persists for reconnection.
   // Users delete sessions explicitly from the dashboard.
 
-  // Detach remaining terminals before re-rendering
-  for (const leaf of allLeaves(ws.rootNode)) {
-    if (getTerminal(leaf.paneId)) {
-      detachTerminal(leaf.paneId, termHolderEl);
-    }
-  }
-
-  const mounts = renderTree(ws.rootNode, workspaceAreaEl);
-  for (const leaf of allLeaves(ws.rootNode)) {
-    const mount = mounts.get(leaf.paneId);
-    if (!mount) continue;
-    const existing = getTerminal(leaf.paneId);
-    if (existing) {
-      reattachTerminal(leaf.paneId, mount.mountEl);
-    } else {
-      createTerminal(leaf.paneId, leaf.sessionId, mount.mountEl);
-    }
-    updatePaneHeader(leaf.paneId, mount.headerEl, leaf.sessionId);
-  }
+  mountWorkspace(ws);
 
   activePaneId = newFocusPaneId;
   ws.activePaneId = activePaneId;
@@ -467,6 +440,395 @@ export function closeActivePane() {
   requestAnimationFrame(() => fitAllTerminals());
   updateStatus();
   scheduleSaveLayout();
+}
+
+/** Draw a workspace's panes into the workspace area, keeping the terminals that are already running. */
+function mountWorkspace(ws) {
+  for (const leaf of allLeaves(ws.rootNode)) {
+    const t = getTerminal(leaf.paneId);
+    if (t && !t.detached) detachTerminal(leaf.paneId, termHolderEl);
+  }
+  const mounts = renderTree(ws.rootNode, workspaceAreaEl);
+  for (const leaf of allLeaves(ws.rootNode)) {
+    const mount = mounts.get(leaf.paneId);
+    if (!mount) continue;
+    if (getTerminal(leaf.paneId)) reattachTerminal(leaf.paneId, mount.mountEl);
+    else createTerminal(leaf.paneId, leaf.sessionId, mount.mountEl);
+    updatePaneHeader(leaf.paneId, mount.headerEl, leaf.sessionId);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Moving sessions between panes and tabs (drag and drop)
+// ---------------------------------------------------------------------------
+
+/** Where a session is open: { ws, leaf }, or null. */
+function locateSession(sessionId) {
+  for (const ws of workspaces) {
+    if (!ws.rootNode) continue;
+    for (const leaf of allLeaves(ws.rootNode)) if (leaf.sessionId === sessionId) return { ws, leaf };
+  }
+  return null;
+}
+
+/**
+ * Take a pane out of its workspace without closing its terminal. A workspace left with nothing in it is removed
+ * (the caller then draws the tab bar).
+ */
+function takeLeaf(ws, paneId) {
+  if (leafCount(ws.rootNode) <= 1) {
+    const i = workspaces.indexOf(ws);
+    if (i >= 0) workspaces.splice(i, 1);
+    ws.rootNode = null;
+    return;
+  }
+  closeNode(ws.rootNode, paneId, (r) => { ws.rootNode = r; });
+  if (!findLeafByPane(ws.rootNode, ws.activePaneId)) ws.activePaneId = firstLeaf(ws.rootNode)?.paneId || null;
+}
+
+/**
+ * Split the pane `targetPaneId` of the open tab and show `sessionId` on its `side` ("left" | "right" | "top" |
+ * "bottom"). A session that is already open elsewhere moves here (its old tab closes if that leaves it empty).
+ * Returns true when the layout changed.
+ */
+export function dropSession(sessionId, targetPaneId, side) {
+  const ws = getActiveWorkspace();
+  if (!ws || !ws.rootNode) return false;
+  const target = findLeafByPane(ws.rootNode, targetPaneId);
+  if (!target || target.sessionId === sessionId) return false;
+  const from = locateSession(sessionId);
+  if ((!from || from.ws !== ws) && leafCount(ws.rootNode) >= MAX_PANES) {
+    showError(`A tab holds up to ${MAX_PANES} panes. Close one first, or drop the session on the tab bar to give it its own tab.`);
+    return false;
+  }
+  let leaf;
+  if (from) { leaf = from.leaf; takeLeaf(from.ws, leaf.paneId); }
+  else leaf = makeLeaf(uid("pane"), sessionId);
+  insertBeside(ws.rootNode, targetPaneId, leaf, side, (r) => { ws.rootNode = r; });
+  afterLayoutChange(ws, leaf.paneId);
+  return true;
+}
+
+/** Put all the panes of tab `wsId` into the open tab, beside pane `targetPaneId`. That tab is closed. */
+export function dropWorkspace(wsId, targetPaneId, side) {
+  const ws = getActiveWorkspace();
+  const src = workspaces.find((w) => w.id === wsId);
+  if (!ws || !ws.rootNode || !src || !src.rootNode || src === ws) return false;
+  if (!findLeafByPane(ws.rootNode, targetPaneId)) return false;
+  if (leafCount(ws.rootNode) + leafCount(src.rootNode) > MAX_PANES) {
+    showError(`A tab holds up to ${MAX_PANES} panes; together these would have ${leafCount(ws.rootNode) + leafCount(src.rootNode)}.`);
+    return false;
+  }
+  const moved = src.rootNode;
+  const focus = src.activePaneId || firstLeaf(moved).paneId;
+  workspaces.splice(workspaces.indexOf(src), 1);
+  insertBeside(ws.rootNode, targetPaneId, moved, side, (r) => { ws.rootNode = r; });
+  afterLayoutChange(ws, focus);
+  return true;
+}
+
+/**
+ * Give a session its own tab at position `index` in the tab bar (the end when omitted). A session shown in a split
+ * pane moves out of it; a session that already has a tab of its own just moves there; one that is not open is opened.
+ */
+export async function sessionToTab(sessionId, index, meta) {
+  const from = locateSession(sessionId);
+  if (from && leafCount(from.ws.rootNode) === 1) {
+    moveWorkspace(from.ws.id, index);
+    switchWorkspace(from.ws.id);
+    return from.ws;
+  }
+  if (!from) {
+    const ws = await createWorkspace(meta?.name || getSessionMeta(sessionId).name || "Session " + sessionId, sessionId, meta);
+    if (ws && index != null) moveWorkspace(ws.id, index);
+    return ws;
+  }
+  // Its terminal may be on screen; park it first, because the tab it leaves no longer lists it when that tab is
+  // put away by the switch below.
+  const t = getTerminal(from.leaf.paneId);
+  if (t && !t.detached) detachTerminal(from.leaf.paneId, termHolderEl);
+  takeLeaf(from.ws, from.leaf.paneId);
+  const ws = { id: uid("ws"), name: getSessionMeta(sessionId).name || "Session " + sessionId, rootNode: from.leaf, activePaneId: from.leaf.paneId };
+  workspaces.push(ws);
+  moveWorkspace(ws.id, index);
+  switchWorkspace(ws.id);
+  scheduleSaveLayout();
+  return ws;
+}
+
+/** Move tab `wsId` to position `index` (the end when omitted). */
+export function moveWorkspace(wsId, index) {
+  const from = workspaces.findIndex((w) => w.id === wsId);
+  if (from < 0) return;
+  const [ws] = workspaces.splice(from, 1);
+  let to = index == null ? workspaces.length : index;
+  if (index != null && from < index) to--; // the index was counted with the tab still in place
+  workspaces.splice(Math.max(0, Math.min(to, workspaces.length)), 0, ws);
+  renderTabBar();
+  scheduleSaveLayout();
+}
+
+function afterLayoutChange(ws, focusPaneId) {
+  mountWorkspace(ws);
+  activePaneId = focusPaneId;
+  ws.activePaneId = focusPaneId;
+  updatePaneFocus();
+  renderTabBar();
+  requestAnimationFrame(() => fitAllTerminals());
+  updateStatus();
+  scheduleSaveLayout();
+  flashPane(focusPaneId);
+}
+
+/**
+ * Show a session that is already open: switch to its tab, focus its pane and highlight both for a moment.
+ * Returns false when it is not open in any tab.
+ */
+export function revealSession(sessionId) {
+  const hit = locateSession(sessionId);
+  if (!hit) return false;
+  switchWorkspace(hit.ws.id);
+  setActivePane(hit.leaf.paneId);
+  flashTab(hit.ws.id);
+  if (leafCount(hit.ws.rootNode) > 1) flashPane(hit.leaf.paneId);
+  return true;
+}
+
+function restartAnimation(el, cls) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth; // restart the animation
+  el.classList.add(cls);
+  el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
+}
+
+function flashTab(wsId) {
+  const tab = tabBarEl.querySelector(`.tab[data-ws-id="${wsId}"]`);
+  if (!tab) return;
+  scrollTabIntoView(tab, true);
+  restartAnimation(tab, "tab-flash");
+}
+
+function flashPane(paneId) {
+  restartAnimation(workspaceAreaEl.querySelector(`.pane-leaf[data-pane-id="${paneId}"]`), "pane-flash");
+}
+
+// What a drag carries: a session ("text/agenv-session", JSON with at least { id }) or a whole tab ("text/agenv-tab").
+const T_SESSION = "text/agenv-session";
+const T_TAB = "text/agenv-tab";
+let dragWsId = null; // the tab being dragged (dataTransfer can't be read during dragover)
+
+/** True when a drag holds a session or a tab that the panes and the tab bar accept. */
+export function isLayoutDrag(e) {
+  const types = e.dataTransfer ? Array.from(e.dataTransfer.types || []) : [];
+  return types.includes(T_SESSION) || types.includes(T_TAB);
+}
+
+let dropHintEl = null;
+
+/** Where a drag over the workspace area would land: { paneId, side, rect }, or null (not over a pane). */
+function dropSpot(e) {
+  const ws = getActiveWorkspace();
+  if (!ws || !ws.rootNode) return null;
+  const leafEl = e.target && e.target.closest ? e.target.closest(".pane-leaf") : null;
+  if (!leafEl || !workspaceAreaEl.contains(leafEl)) return null;
+  const rect = leafEl.getBoundingClientRect();
+  return { paneId: leafEl.dataset.paneId, side: nearestSide(rect, e.clientX, e.clientY), rect };
+}
+
+/** During a drag over the workspace area: show where it would split. Returns true when it is a layout drag. */
+export function handleWorkspaceDragOver(e) {
+  if (!isLayoutDrag(e)) return false;
+  e.preventDefault();
+  const spot = dropSpot(e);
+  if (!spot) { hideDropHint(); e.dataTransfer.dropEffect = "move"; return true; }
+  e.dataTransfer.dropEffect = "move";
+  if (!dropHintEl) {
+    dropHintEl = document.createElement("div");
+    dropHintEl.className = "pane-drop-hint";
+    dropHintEl.innerHTML = `<span></span>`;
+  }
+  if (dropHintEl.parentNode !== workspaceAreaEl) workspaceAreaEl.appendChild(dropHintEl);
+  const area = workspaceAreaEl.getBoundingClientRect();
+  const r = spot.rect;
+  const half = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5] }[spot.side];
+  Object.assign(dropHintEl.style, {
+    left: (r.left - area.left + r.width * half[0]) + "px",
+    top: (r.top - area.top + r.height * half[1]) + "px",
+    width: (r.width * half[2]) + "px",
+    height: (r.height * half[3]) + "px",
+  });
+  dropHintEl.firstChild.textContent = { left: "Split left", right: "Split right", top: "Split up", bottom: "Split down" }[spot.side];
+  return true;
+}
+
+export function hideDropHint() {
+  if (dropHintEl && dropHintEl.parentNode) dropHintEl.remove();
+}
+
+/**
+ * A drop on the workspace area. Returns true when it was a session or tab dropped on a pane (and was handled);
+ * false lets the caller open it the usual way.
+ */
+export function handleWorkspaceDrop(e) {
+  hideDropHint();
+  if (!isLayoutDrag(e)) return false;
+  const spot = dropSpot(e);
+  if (!spot) return false;
+  const wsId = e.dataTransfer.getData(T_TAB) || dragWsId;
+  const src = wsId ? workspaces.find((w) => w.id === wsId) : null;
+  if (src && src.rootNode && leafCount(src.rootNode) > 1) return dropWorkspace(src.id, spot.paneId, spot.side) || true;
+  let sess = null;
+  try { sess = JSON.parse(e.dataTransfer.getData(T_SESSION) || "null"); } catch {}
+  if (!sess && src && src.rootNode) sess = { id: firstLeaf(src.rootNode).sessionId };
+  if (!sess || sess.id == null) return false;
+  if (sess.name != null || sess.cwd != null) setSessionMeta(sess.id, sess);
+  dropSession(sess.id, spot.paneId, spot.side);
+  return true;
+}
+
+function sessionDragData(sessionId) {
+  const m = getSessionMeta(sessionId);
+  return JSON.stringify({ id: sessionId, name: m.name, cwd: m.cwd, tool: m.tool, status: m.status });
+}
+
+/** Pane headers can be dragged: onto another pane to move the session there, onto the tab bar to give it a tab. */
+function initPaneDrag() {
+  workspaceAreaEl.addEventListener("dragstart", (e) => {
+    const header = e.target.closest && e.target.closest(".pane-header");
+    if (!header) return;
+    const ws = getActiveWorkspace();
+    const leaf = ws && ws.rootNode ? findLeafByPane(ws.rootNode, header.dataset.paneId) : null;
+    if (!leaf) { e.preventDefault(); return; }
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(T_SESSION, sessionDragData(leaf.sessionId));
+    e.dataTransfer.setData("text/plain", String(leaf.sessionId));
+    header.closest(".pane-leaf")?.classList.add("dragging");
+  });
+  workspaceAreaEl.addEventListener("dragend", () => {
+    hideDropHint();
+    workspaceAreaEl.querySelectorAll(".pane-leaf.dragging").forEach((el) => el.classList.remove("dragging"));
+  });
+}
+
+/** Tabs can be dragged to reorder them, or onto a pane to put them in one screen; sessions dropped on the bar get a tab. */
+function initTabDrag() {
+  const clearMarks = () => tabBarEl.querySelectorAll(".tab.drop-before,.tab.drop-after,.tab.dragging")
+    .forEach((el) => el.classList.remove("drop-before", "drop-after", "dragging"));
+  const dropIndex = (e) => {
+    const tabsEls = Array.from(tabBarEl.querySelectorAll(".tab"));
+    for (let i = 0; i < tabsEls.length; i++) {
+      const r = tabsEls[i].getBoundingClientRect();
+      if (e.clientX < r.left + r.width / 2) return { index: i, el: tabsEls[i], before: true };
+    }
+    return { index: tabsEls.length, el: tabsEls[tabsEls.length - 1] || null, before: false };
+  };
+
+  tabBarEl.addEventListener("dragstart", (e) => {
+    const tab = e.target.closest && e.target.closest(".tab");
+    if (!tab) return;
+    const ws = workspaces.find((w) => w.id === tab.dataset.wsId);
+    if (!ws) return;
+    dragWsId = ws.id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(T_TAB, ws.id);
+    if (ws.rootNode && leafCount(ws.rootNode) === 1) e.dataTransfer.setData(T_SESSION, sessionDragData(ws.rootNode.sessionId));
+    e.dataTransfer.setData("text/plain", ws.name || "");
+    tab.classList.add("dragging");
+  });
+  tabBarEl.addEventListener("dragend", () => { dragWsId = null; clearMarks(); });
+  tabBarEl.addEventListener("dragover", (e) => {
+    if (!isLayoutDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const at = dropIndex(e);
+    tabBarEl.querySelectorAll(".tab.drop-before,.tab.drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
+    if (at.el) at.el.classList.add(at.before ? "drop-before" : "drop-after");
+  });
+  tabBarEl.addEventListener("dragleave", (e) => {
+    if (!tabBarEl.contains(e.relatedTarget)) tabBarEl.querySelectorAll(".tab.drop-before,.tab.drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
+  });
+  tabBarEl.addEventListener("drop", async (e) => {
+    if (!isLayoutDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const { index } = dropIndex(e);
+    clearMarks();
+    const wsId = e.dataTransfer.getData(T_TAB) || dragWsId;
+    dragWsId = null;
+    if (wsId) { moveWorkspace(wsId, index); return; }
+    let sess = null;
+    try { sess = JSON.parse(e.dataTransfer.getData(T_SESSION) || "null"); } catch {}
+    if (!sess || sess.id == null) return;
+    if (sess.name != null || sess.cwd != null) setSessionMeta(sess.id, sess);
+    if (_onBeforeOpen) _onBeforeOpen();
+    await sessionToTab(sess.id, index, sess);
+  });
+}
+
+let _onBeforeOpen = null;
+/** Called before a drop opens a session (the app uses it to leave the dashboard). */
+export function onBeforeOpen(fn) { _onBeforeOpen = fn; }
+
+// ---------------------------------------------------------------------------
+// Tab bar scrolling: ‹ › buttons when the tabs don't all fit
+// ---------------------------------------------------------------------------
+
+function initTabScroll() {
+  const step = () => Math.max(120, tabBarEl.clientWidth * 0.7);
+  if (scrollLeftBtn) scrollLeftBtn.addEventListener("click", () => tabBarEl.scrollBy({ left: -step(), behavior: "smooth" }));
+  if (scrollRightBtn) scrollRightBtn.addEventListener("click", () => tabBarEl.scrollBy({ left: step(), behavior: "smooth" }));
+  // While dragging a tab or a session, resting on an arrow keeps scrolling that way.
+  for (const [btn, dir] of [[scrollLeftBtn, -1], [scrollRightBtn, 1]]) {
+    if (!btn) continue;
+    btn.addEventListener("dragover", (e) => { if (!isLayoutDrag(e)) return; e.preventDefault(); tabBarEl.scrollLeft += dir * 12; });
+  }
+  // A mouse wheel scrolls the tabs sideways.
+  tabBarEl.addEventListener("wheel", (e) => {
+    if (tabBarEl.scrollWidth <= tabBarEl.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    tabBarEl.scrollLeft += e.deltaY;
+  }, { passive: false });
+  tabBarEl.addEventListener("scroll", updateTabScroll, { passive: true });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => updateTabScroll()).observe(tabBarEl);
+  window.addEventListener("resize", updateTabScroll);
+}
+
+/** Show the arrows only when tabs are hidden, with how many are hidden on each side. */
+function updateTabScroll() {
+  if (!tabBarEl || !scrollLeftBtn || !scrollRightBtn) return;
+  const overflow = tabBarEl.scrollWidth > tabBarEl.clientWidth + 1;
+  scrollLeftBtn.classList.toggle("hidden", !overflow);
+  scrollRightBtn.classList.toggle("hidden", !overflow);
+  if (!overflow) return;
+  const left = tabBarEl.scrollLeft, right = left + tabBarEl.clientWidth;
+  let hiddenL = 0, hiddenR = 0;
+  for (const t of tabBarEl.querySelectorAll(".tab")) {
+    if (t.offsetLeft < left - 1) hiddenL++;
+    else if (t.offsetLeft + t.offsetWidth > right + 1) hiddenR++;
+  }
+  setArrow(scrollLeftBtn, hiddenL, "left");
+  setArrow(scrollRightBtn, hiddenR, "right");
+}
+
+function setArrow(btn, n, side) {
+  btn.disabled = n === 0;
+  const badge = btn.querySelector(".tsc-n");
+  if (badge) badge.textContent = n > 0 ? String(n) : "";
+  btn.title = n > 0 ? `${n} more tab${n === 1 ? "" : "s"} to the ${side}` : "";
+}
+
+/** Scroll the tab bar so `tab` is fully visible. */
+function scrollTabIntoView(tab, smooth) {
+  if (!tab) return;
+  const pad = 24;
+  const left = tab.offsetLeft, right = left + tab.offsetWidth;
+  let to = null;
+  if (left < tabBarEl.scrollLeft) to = left - pad;
+  else if (right > tabBarEl.scrollLeft + tabBarEl.clientWidth) to = right - tabBarEl.clientWidth + pad;
+  if (to == null) return;
+  if (smooth) tabBarEl.scrollTo({ left: Math.max(0, to), behavior: "smooth" });
+  else tabBarEl.scrollLeft = Math.max(0, to);
 }
 
 // ---------------------------------------------------------------------------
@@ -522,12 +884,15 @@ export function initPaneClick() {
 // ---------------------------------------------------------------------------
 
 function renderTabBar() {
+  // Emptying the bar resets its scroll; keep where it was, then make sure the open tab is in view.
+  const scrolled = tabBarEl.scrollLeft;
   tabBarEl.innerHTML = "";
   for (let i = 0; i < workspaces.length; i++) {
     const ws = workspaces[i];
     const tab = document.createElement("div");
     tab.className = "tab" + (ws.id === activeWsId ? " active" : "");
     tab.dataset.wsId = ws.id;
+    tab.draggable = true;
 
     if (ws.type === "editor") {
       // Editor tab: colored dot + filename
@@ -569,6 +934,7 @@ function renderTabBar() {
       // Double-click to rename
       lbl.addEventListener("dblclick", (e) => {
         e.stopPropagation();
+        tab.draggable = false; // so the text can be selected while renaming
         lbl.contentEditable = "true";
         lbl.focus();
         const range = document.createRange();
@@ -579,6 +945,7 @@ function renderTabBar() {
 
       lbl.addEventListener("blur", () => {
         lbl.contentEditable = "false";
+        tab.draggable = true;
         const newName = lbl.textContent.trim().slice(0, 64);
         if (newName && newName !== ws.name) {
           ws.name = newName;
@@ -626,7 +993,15 @@ function renderTabBar() {
 
     tabBarEl.appendChild(tab);
   }
+  tabBarEl.scrollLeft = scrolled;
+  // Bring the open tab into view when it changed (not on every redraw, so scrolling to look around sticks).
+  if (activeWsId !== shownActiveWsId) {
+    shownActiveWsId = activeWsId;
+    scrollTabIntoView(tabBarEl.querySelector(".tab.active"), false);
+  }
+  updateTabScroll();
 }
+let shownActiveWsId = null;
 
 // ---------------------------------------------------------------------------
 // Pane header updates
