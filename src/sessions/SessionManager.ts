@@ -39,6 +39,10 @@ export interface CreateOptions {
   restoreScrollback?: boolean;
   /** The Claude account to start on: an id, null for the user's own login, or undefined to let `accountFor` decide. */
   claudeAccountId?: string | null;
+  /** A throwaway tab: never in the state file or the archive, its scrollback never saved (see Session.ephemeral). */
+  ephemeral?: boolean;
+  /** Environment for its shell that wins over everything else. */
+  extraEnv?: Record<string, string> | null;
 }
 
 /**
@@ -73,7 +77,8 @@ export class SessionManager {
     const s = this.makeSession(id, {
       cwd: opts.cwd, name: opts.name, group: opts.group, runCommand: opts.runCommand,
       claudeAccountId: opts.claudeAccountId !== undefined ? opts.claudeAccountId : (this.o.accountFor?.(opts) ?? null),
-      loadScrollback: opts.restoreScrollback === true,
+      loadScrollback: opts.restoreScrollback === true && !opts.ephemeral,
+      ephemeral: opts.ephemeral, extraEnv: opts.extraEnv,
     });
     this.sessions.set(id, s);
     this.wake(s);
@@ -133,13 +138,14 @@ export class SessionManager {
   private makeSession(id: number, o: {
     cwd?: string; name?: string; group?: string; note?: string; claudeSessionId?: string | null; claudeAccountId?: string | null; tool?: string;
     lastCommand?: string; launchCommand?: string; userNamed?: boolean; model?: string; effort?: string; created?: number; lastActivity?: number;
-    runCommand?: string | null; loadScrollback: boolean;
+    runCommand?: string | null; loadScrollback: boolean; ephemeral?: boolean; extraEnv?: Record<string, string> | null;
   }): Session {
     const saved = o.loadScrollback ? this.o.scrollbackStore.load(id) : null;
     return new Session({
       id, name: o.name, cwd: o.cwd || process.cwd(), group: o.group, note: o.note,
       claudeSessionId: o.claudeSessionId, claudeAccountId: o.claudeAccountId, tool: o.tool, lastCommand: o.lastCommand, launchCommand: o.launchCommand,
       userNamed: o.userNamed, model: o.model, effort: o.effort, created: o.created, lastActivity: o.lastActivity, runCommand: o.runCommand,
+      ephemeral: o.ephemeral, extraEnv: o.extraEnv,
       cols: this.o.defaultCols, rows: this.o.defaultRows,
       scrollback: saved ? new Scrollback(saved) : undefined,
     });
@@ -229,7 +235,7 @@ export class SessionManager {
   private destroy(s: Session, exitCode: number): void {
     // Not being able to remember a closed session (disk full, no permission) must not stop it from closing: the
     // shell is already gone, and on the shell-exit path an exception here would crash the whole server.
-    try {
+    if (!s.ephemeral) try {
       this.o.archive.add({
         name: s.name || "", cwd: s.cwd, tool: s.detectedTool || "terminal",
         lastCommand: s.lastCommand || "", launchCommand: s.launchCommand || "",
@@ -318,6 +324,7 @@ export class SessionManager {
   /** Save every session's scrollback; unchanged buffers are skipped unless `force`. */
   saveAllScrollback(force = false): void {
     for (const s of this.sessions.values()) {
+      if (s.ephemeral) continue;   // a sign-in's screen holds a token
       const sb = s.scrollback;
       if (sb.bytes === 0) continue;
       if (!force && !sb.dirty) continue; // nothing new since the last save — don't re-encrypt 100KB for nothing

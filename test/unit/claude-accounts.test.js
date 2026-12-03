@@ -113,6 +113,16 @@ describe("ClaudeAccounts", () => {
     }
   });
 
+  it("parseSetupToken reads a token split by cursor codes and survives a redrawn screen", () => {
+    const half = "A".repeat(20);
+    const tok = "sk-ant-oat01-" + half + half;
+    const full = "Your OAuth token (valid for 1 year):\r\n\r\n\x1b[1msk-ant-oat01-" + half + "\r\n\x1b[1G\x1b[2K" + half + "\x1b[22m\r\n\r\nStore this token securely.";
+    assert.equal(parseSetupToken(full), tok);
+    // A first frame that stopped half-way, then the whole screen drawn again: the last start before the end wins.
+    const partial = "Your OAuth token (valid for 1 year):\r\n\r\nsk-ant-oat01-AAAA";
+    assert.equal(parseSetupToken(partial + "\x1b[3A\x1b[1G\x1b[J" + full), tok);
+  });
+
   it("parseSetupToken reads the token between the markers, also when wrapped across lines", () => {
     const screen = "\x1b[2J\x1b[1;1H\x1b[32mYour OAuth token (valid for 1 year):\x1b[0m\r\n\r\n  sk-ant-oat01-AAAAAAAAAA\r\nBBBBBBBBBBBBBBBB\r\n\r\nStore this token securely. You won't be able to see it again.";
     assert.equal(parseSetupToken(screen), "sk-ant-oat01-AAAAAAAAAABBBBBBBBBBBBBBBB");

@@ -161,8 +161,9 @@ describe("sessions on a Claude account", () => {
   }, { timeout: 60000 });
 
   it("an account removed while a sleeping tab uses it: the tab wakes on Default", async () => {
-    const s = (await get("/api/sessions")).body.find((x) => x.name === "keeper");
-    const out = path.join(home, "restart.txt");
+    const out = path.join(home, "removed.txt");
+    const s = (await post("/api/sessions", { name: "orphan", command: envCommand(out), claudeAccount: ACME })).body;
+    assert.equal(await readOut(out, "the env file on Acme"), T1);
     await stop();
     writeAccounts(home, [beta]);       // Acme removed
     fs.rmSync(out, { force: true });
@@ -171,4 +172,205 @@ describe("sessions on a Claude account", () => {
     assert.equal((await post(`/api/sessions/${s.id}/restart`)).status, 200);
     assert.equal(await readOut(out, "the env file on Default"), "none");
   }, { timeout: 60000 });
+});
+
+const SETUP_FIXTURE = path.join(__dirname, "fixtures", "fake-claude-setup-token.js");
+/** The token the fake `claude setup-token` prints (in two halves). */
+const SIGNED_IN = "sk-ant-oat01-" + "A".repeat(40);
+
+/** A fake `claude` on PATH that runs the setup-token fixture. */
+function fakeSetupTokenDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agenv-fake-claude-setup-"));
+  fs.writeFileSync(path.join(dir, "claude.cmd"), `@echo off\r\nnode "${SETUP_FIXTURE}" %*\r\n`);
+  fs.writeFileSync(path.join(dir, "claude"), `#!/bin/sh\nexec node "${SETUP_FIXTURE}" "$@"\n`, { mode: 0o755 });
+  return dir;
+}
+
+describe("Claude account routes and sign-in", () => {
+  let server, home, dir, recDir, recFile;
+  const env = () => ({
+    PATH: dir + path.delimiter + process.env.PATH, FAKE_CLAUDE_RECORD: recFile,
+    // What the user's own environment might hold: the sign-in must not see either.
+    ANTHROPIC_API_KEY: "sk-ant-api03-from-the-users-env", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-from-the-users-env-xxxxxxxx",
+  });
+  const start = async () => { server = await startServer({ home, env: env() }); };
+  const records = () => (fs.existsSync(recFile) ? fs.readFileSync(recFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const setSilent = (on) => { const f = path.join(recDir, "silent"); if (on) fs.writeFileSync(f, ""); else fs.rmSync(f, { force: true }); };
+  const accountsList = async () => (await get("/api/claude-accounts")).body;
+  const sessionIds = async () => (await get("/api/sessions")).body.map((s) => s.id);
+  /** Start a sign-in and wait until the fake claude in it has started; returns its session id and config folder. */
+  const signIn = async (name) => {
+    const n = records().length;
+    const r = await post("/api/claude-accounts/sign-in", { name });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(typeof r.body.sessionId, "number");
+    const rec = await waitFor(() => records()[n], { timeout: 20000, message: "the fake claude setup-token to start" });
+    return { sessionId: r.body.sessionId, rec };
+  };
+  const noSecrets = (text, what) => { for (const t of [T1, T2, SIGNED_IN]) assert.ok(!text.includes(t), `no token in ${what}`); };
+
+  before(async () => {
+    home = makeTempHome();
+    dir = fakeSetupTokenDir();
+    recDir = fs.mkdtempSync(path.join(os.tmpdir(), "agenv-setup-rec-"));
+    recFile = path.join(recDir, "calls.jsonl");
+    await start();
+  }, { timeout: 30000 });
+  after(async () => {
+    await stopProcess(server.proc);
+    for (const d of [home, dir, recDir]) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }
+  });
+
+  it("add, rename, replace token, list (no tokens, inUse counts), delete", async () => {
+    const a = await post("/api/claude-accounts", { name: "Acme", token: T1 });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.equal(a.body.name, "Acme");
+    assert.equal(a.body.tokenHint, T1.slice(-4));
+    noSecrets(JSON.stringify(a.body), "the add response");
+    assert.equal((await post("/api/claude-accounts", { name: "acme", token: T2 })).status, 409);
+    assert.equal((await post("/api/claude-accounts", { name: "Other", token: "not-a-token" })).status, 400);
+    assert.equal((await post("/api/claude-accounts", { name: "default", token: T2 })).status, 400);
+
+    const renamed = await put(`/api/claude-accounts/${a.body.id}`, { name: "Acme Corp" });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.name, "Acme Corp");
+    const replaced = await put(`/api/claude-accounts/${a.body.id}`, { token: T2 });
+    assert.equal(replaced.status, 200);
+    assert.equal(replaced.body.tokenHint, T2.slice(-4));
+    assert.equal(replaced.body.name, "Acme Corp");
+    assert.equal((await put("/api/claude-accounts/nope", { name: "x" })).status, 404);
+
+    let list = await accountsList();
+    assert.deepEqual(list.map((x) => [x.name, x.inUse]), [["Acme Corp", 0]]);
+    const s = (await post("/api/sessions", { name: "on-acme", claudeAccount: a.body.id })).body;
+    list = await accountsList();
+    assert.equal(list[0].inUse, 1);
+    noSecrets(JSON.stringify(list), "GET /api/claude-accounts");
+
+    await del(`/api/sessions/${s.id}`);
+    assert.equal((await accountsList())[0].inUse, 0);
+    const gone = await del(`/api/claude-accounts/${a.body.id}`);
+    assert.equal(gone.status, 200);
+    assert.deepEqual(gone.body, { ok: true });
+    assert.deepEqual(await accountsList(), []);
+    assert.equal((await del(`/api/claude-accounts/${a.body.id}`)).status, 404);
+  }, { timeout: 30000 });
+
+  it("delete is refused while a live terminal uses the account", async () => {
+    const a = (await post("/api/claude-accounts", { name: "Busy", token: T1 })).body;
+    const s = (await post("/api/sessions", { name: "busy-tab", claudeAccount: a.id })).body;
+    const r = await del(`/api/claude-accounts/${a.id}`);
+    assert.equal(r.status, 409);
+    assert.equal(r.body.error, "Busy is used by a running terminal");
+    assert.ok((await accountsList()).some((x) => x.id === a.id), "still there");
+    await del(`/api/sessions/${s.id}`);
+    assert.equal((await del(`/api/claude-accounts/${a.id}`)).status, 200);
+  }, { timeout: 30000 });
+
+  it("sign-in runs claude setup-token in a throwaway config folder and saves the account", async () => {
+    setSilent(false);
+    const { sessionId, rec } = await signIn("acme");
+    assert.deepEqual(rec.argv, ["setup-token"]);
+    assert.ok(rec.configDir, "CLAUDE_CONFIG_DIR is set");
+    assert.notEqual(path.resolve(rec.configDir), path.resolve(home, ".claude"));
+    assert.ok(rec.configDirExisted, "the folder exists while it runs");
+    assert.equal(rec.apiKey, "", "the user's ANTHROPIC_API_KEY does not reach the sign-in");
+    assert.equal(rec.oauth, "", "nor an inherited CLAUDE_CODE_OAUTH_TOKEN");
+
+    const acc = await waitFor(async () => (await accountsList()).find((x) => x.name === "acme"), { timeout: 20000, message: "the account to be saved" });
+    assert.equal(acc.tokenHint, "AAAA");
+    await waitFor(async () => !(await sessionIds()).includes(sessionId), { timeout: 10000, message: "the sign-in session to close" });
+    await waitFor(() => !fs.existsSync(rec.configDir), { timeout: 10000, message: "the config folder to be removed" });
+    assert.ok(!(await get("/api/archive")).body.some((x) => x.name === "Sign in: acme"), "not archived");
+    noSecrets(server.getStdout() + server.getStderr(), "the server log");
+
+    // The saved token is the one claude printed: a terminal on the account gets it.
+    const out = path.join(home, "signed-in.txt");
+    const js = path.join(home, "write-env.js");
+    fs.writeFileSync(js, `require("fs").writeFileSync(process.argv[2], process.env.CLAUDE_CODE_OAUTH_TOKEN || "none");\n`);
+    const s = (await post("/api/sessions", { name: "uses-acme", command: `node "${js}" "${out}"`, claudeAccount: acc.id })).body;
+    assert.equal(await waitFor(() => fs.existsSync(out) && fs.readFileSync(out, "utf8"), { timeout: 20000, message: "the env file" }), SIGNED_IN);
+    await del(`/api/sessions/${s.id}`);
+  }, { timeout: 60000 });
+
+  it("the sign-in session leaves nothing behind: not in the state file, not in the archive, no scrollback file", async () => {
+    setSilent(true);
+    const keep = (await post("/api/sessions", { name: "control", command: "echo control-output" })).body;
+    const { sessionId, rec } = await signIn("pending");
+    const item = (await get("/api/sessions")).body.find((x) => x.id === sessionId);
+    assert.ok(item, "openable while signing in");
+    assert.equal(item.name, "Sign in: pending");
+    assert.equal(item.ephemeral, true);
+    await waitFor(async () => (await get("/api/sessions")).body.find((x) => x.id === keep.id).lastCommand, { message: "the control command" });
+
+    // A graceful shutdown saves every scrollback and the state: the sign-in's must not be among them.
+    assert.equal((await post("/api/shutdown", {})).status, 200);
+    await waitFor(() => server.proc.exitCode != null, { timeout: 15000, message: "the server to exit" });
+    const sbDir = path.join(home, ".agenv-scrollback");
+    assert.ok(fs.existsSync(path.join(sbDir, `session-${keep.id}.enc`)), "the control session's scrollback was saved (the check can fail)");
+    assert.ok(!fs.existsSync(path.join(sbDir, `session-${sessionId}.enc`)), "no scrollback file for the sign-in");
+    const state = readEnc(home, ".agenv-state.enc");
+    assert.ok(state.sessions.some((x) => x.id === keep.id));
+    assert.ok(!state.sessions.some((x) => x.id === sessionId || /^Sign in:/.test(x.name)), "not in the state file");
+    const archive = fs.existsSync(path.join(home, ".agenv-archive.enc")) ? readEnc(home, ".agenv-archive.enc") : [];
+    assert.ok(!archive.some((x) => /^Sign in:/.test(x.name)), "not in the archive");
+    assert.ok(!fs.existsSync(rec.configDir), "its config folder is removed on shutdown");
+
+    await start();
+    assert.ok(!(await sessionIds()).includes(sessionId), "not restored");
+    assert.ok(!(await accountsList()).some((x) => x.name === "pending"));
+  }, { timeout: 60000 });
+
+  it("closing the sign-in tab before a token appears drops it and deletes its folder", async () => {
+    setSilent(true);
+    const { sessionId, rec } = await signIn("beta");
+    assert.ok(fs.existsSync(rec.configDir));
+    assert.equal((await del(`/api/sessions/${sessionId}`)).status, 200);
+    await waitFor(() => !fs.existsSync(rec.configDir), { timeout: 10000, message: "the config folder to be removed" });
+    assert.ok(!(await accountsList()).some((x) => x.name === "beta"));
+    assert.ok(!(await get("/api/archive")).body.some((x) => x.name === "Sign in: beta"), "not archived");
+    // The name is free again.
+    const again = await signIn("beta");
+    await del(`/api/sessions/${again.sessionId}`);
+    await waitFor(() => !fs.existsSync(again.rec.configDir), { timeout: 10000, message: "the second folder to be removed" });
+  }, { timeout: 60000 });
+
+  it("sign-in with a bad or taken name is refused before anything starts", async () => {
+    setSilent(true);
+    await post("/api/claude-accounts", { name: "Taken", token: T1 });
+    const before = await sessionIds();
+    const calls = records().length;
+    for (const [name, status] of [["", 400], ["default", 400], ["bad/name", 400], [42, 400], ["taken", 409]]) {
+      const r = await post("/api/claude-accounts/sign-in", { name });
+      assert.equal(r.status, status, `${JSON.stringify(name)} -> ${r.status}`);
+    }
+    // A sign-in already running for a name holds it.
+    const { sessionId } = await signIn("inflight");
+    assert.equal((await post("/api/claude-accounts/sign-in", { name: "InFlight" })).status, 409);
+    await del(`/api/sessions/${sessionId}`);
+    assert.deepEqual(await sessionIds(), before, "no session was left");
+    assert.equal(records().length, calls + 1, "only the one valid sign-in ran claude");
+  }, { timeout: 60000 });
+
+  it("routes are in WRITE_PATHS: a read-only tunnel cannot add an account", async () => {
+    const a = (await accountsList())[0];
+    assert.equal((await post("/api/ngrok/settings", { readOnly: true })).status, 200);
+    const tunnel = { headers: { "x-forwarded-for": "1.2.3.4" } };
+    try {
+      for (const [fn, p, b] of [
+        [post, "/api/claude-accounts", { name: "Sneaky", token: T2 }],
+        [put, `/api/claude-accounts/${a.id}`, { token: T2 }],
+        [del, `/api/claude-accounts/${a.id}`],
+        [post, "/api/claude-accounts/sign-in", { name: "Sneaky" }],
+        [post, "/API/Claude-Accounts", { name: "Sneaky", token: T2 }],
+      ]) {
+        const r = await (b === undefined ? fn(p, tunnel) : fn(p, b, tunnel));
+        assert.equal(r.status, 403, p + " -> " + r.status);
+      }
+      assert.equal((await get("/api/claude-accounts", tunnel)).status, 200);
+      assert.ok(!(await accountsList()).some((x) => x.name === "Sneaky"));
+    } finally {
+      await post("/api/ngrok/settings", { readOnly: false });
+    }
+  }, { timeout: 30000 });
 });

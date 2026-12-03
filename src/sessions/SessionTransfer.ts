@@ -32,7 +32,7 @@ export class SessionTransfer {
   export(): SessionExport {
     return {
       format: FORMAT, version: 1, exportedAt: new Date().toISOString(),
-      sessions: this.o.sessions.all().map((x) => { const { id: _id, ...rest } = x.toPersisted(); return rest; }),
+      sessions: this.o.sessions.all().filter((x) => !x.ephemeral).map((x) => { const { id: _id, ...rest } = x.toPersisted(); return rest; }),
       groups: this.o.groups.list(),
       archive: this.o.archive.list(),
     };

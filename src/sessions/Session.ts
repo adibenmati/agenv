@@ -17,6 +17,10 @@ export interface SessionInit {
   model?: string;
   effort?: string;
   claudeAccountId?: string | null;
+  /** A throwaway tab (a Claude sign-in): never saved, archived or written to disk. */
+  ephemeral?: boolean;
+  /** Environment added last when its shell starts (wins over everything else). */
+  extraEnv?: Record<string, string> | null;
   created?: number;
   lastActivity?: number;
   /** Command typed into the shell shortly after it starts; also remembered as the launch command. */
@@ -49,6 +53,10 @@ export class Session {
   effort: string;
   /** The Claude account its shell gets the token of (null = the user's own login). Applied when the shell starts. */
   claudeAccountId: string | null;
+  /** A throwaway tab (a Claude sign-in): not in the state file, not archived, its scrollback never saved. */
+  readonly ephemeral: boolean;
+  /** Environment added last when its shell starts. Not persisted. */
+  readonly extraEnv: Record<string, string> | null;
   status: SessionStatus = "idle";
   /** What it is working on now (see activity.ts), and the last few things it worked on. */
   activity: Activity | null = null;
@@ -81,6 +89,8 @@ export class Session {
     this.model = o.model || "";
     this.effort = o.effort || "";
     this.claudeAccountId = o.claudeAccountId || null;
+    this.ephemeral = !!o.ephemeral;
+    this.extraEnv = o.extraEnv || null;
     this.created = o.created || now;
     this.lastActivity = o.lastActivity || now;
     this.analytics = { inputTokens: 0, outputTokens: 0, estimatedCost: 0, commandCount: 0, turnCount: 0, startTime: now };
@@ -118,6 +128,7 @@ export class Session {
       claudeSessionId: this.claudeSessionId || null, claudeRunning: !!this.claudeRunning,
       model: this.model || "", effort: this.effort || "",
       claudeAccountId: this.claudeAccountId || null,
+      ephemeral: this.ephemeral,
       activity: this.activity ? { ...this.activity } : null,
       // false = restored tab whose shell hasn't been started yet
       live: !!this.live,

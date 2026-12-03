@@ -32,12 +32,15 @@ const TOKEN_END = "Store this token securely";
 /** Reads the token from a `claude setup-token` screen, or null until it is printed in full. */
 export function parseSetupToken(screen: string): string | null {
   const plain = String(screen || "").replace(STRIP_ANSI, "");
-  const start = plain.indexOf(TOKEN_START);
-  if (start < 0) return null;
-  const end = plain.indexOf(TOKEN_END, start + TOKEN_START.length);
-  if (end < 0) return null;
-  const token = plain.slice(start + TOKEN_START.length, end).replace(/\s+/g, "");
-  return TOKEN_RE.test(token) ? token : null;
+  // A TUI redraws: the output can hold half a frame before the whole one. Pair each end marker with the last start
+  // marker before it.
+  for (let end = plain.indexOf(TOKEN_END); end >= 0; end = plain.indexOf(TOKEN_END, end + 1)) {
+    const start = plain.lastIndexOf(TOKEN_START, end);
+    if (start < 0) continue;
+    const token = plain.slice(start + TOKEN_START.length, end).replace(/\s+/g, "");
+    if (TOKEN_RE.test(token)) return token;
+  }
+  return null;
 }
 
 /**
@@ -73,6 +76,13 @@ export class ClaudeAccounts {
     d.accounts.push(a);
     this.o.store.save(d);
     return view(a);
+  }
+
+  /** Checks a new account's name exactly as add() would (400 bad, 409 taken); returns it trimmed. */
+  checkNewName(name: unknown): string {
+    const n = checkName(name);
+    assertNameFree(this.load().accounts, n);
+    return n;
   }
 
   update(id: string, b: { name?: unknown; token?: unknown }): ClaudeAccountView {
