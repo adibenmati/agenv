@@ -20,6 +20,8 @@ import { AgentRunExecutor } from "./automation/RunExecutor";
 import { RunStore } from "./automation/RunStore";
 import type { Run } from "./automation/RunStore";
 import { MessageService } from "./messaging/MessageService";
+import { ClaudeAccounts } from "./claude/ClaudeAccounts";
+import type { ClaudeAccountsData } from "./claude/ClaudeAccounts";
 import { ClaudeLinker } from "./claude/ClaudeLinker";
 import { ClaudeMdService } from "./claude/ClaudeMdService";
 import { claudePaths } from "./claude/paths";
@@ -109,6 +111,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
     file<Routine[]>(".agenv-routines.enc", () => []), createRealDirChecker(), (id) => agentStore.get(id) !== undefined);
   const runStore = new RunStore({ store: file<Run[]>(".agenv-runs.enc", () => []), logDir: path.join(homedir, ".agenv-runs") });
   const automationSettings = new AutomationSettings(file<Partial<AutomationSettingsData>>(".agenv-automation.enc", () => ({})));
+  const accounts = new ClaudeAccounts({ store: file<ClaudeAccountsData>(".agenv-claude-accounts.enc", () => ({ accounts: [], conversations: {} })) });
   const scrollbackStore = new ScrollbackStore(path.join(homedir, ".agenv-scrollback"), crypto);
   const savedState = stateFile.load();
 
@@ -124,7 +127,11 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
       AGENV_URL: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`,
       AGENV_SESSION_ID: String(s.id),
       AGENV_SESSION_TOKEN: messages.tokenFor(s.id),
+      // The session's Claude account, read at every spawn: an account removed since adds nothing (the user's own login).
+      ...accounts.envFor(s.claudeAccountId),
     }),
+    // A new session that continues a conversation starts on the account that conversation ran on.
+    accountFor: (c) => accounts.forCommand(c.runCommand),
   });
   const stateStore = new StateStore(stateFile, () => ({
     sessions: sessions.all().map((s) => s.toPersisted()),
@@ -136,7 +143,10 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
     defs: savedState && Array.isArray(savedState.sessionGroups) ? savedState.sessionGroups : [],
   });
   const analyzer = new OutputAnalyzer(bus, isRealDir);
-  const messages: MessageService = new MessageService({ bus, sessions, onChange: () => gateway.broadcastEvent("messages-updated") });
+  const messages: MessageService = new MessageService({
+    bus, sessions, onChange: () => gateway.broadcastEvent("messages-updated"),
+    accountName: (id) => (id && accounts.get(id)?.name) || "",
+  });
   const claudeRunner = new TrackedRunner(new ClaudeRunner());
   const agents = new AgentService({
     store: agentStore, runner: claudeRunner, forker: new ConversationForker({ runner: claudeRunner }), sessions, isDir: isRealDir, projectsDir: claude.projects,
@@ -173,6 +183,17 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
 
   // ---- reactions between parts ----
   bus.on("changed", () => stateStore.save());
+  // Remember which account each conversation runs on, so a later session that continues it starts there too.
+  // "changed" is frequent; only a new (conversation, account) pair for a session reaches the encrypted store.
+  const remembered = new Map<number, string>();
+  bus.on("changed", (s) => {
+    if (sessions.get(s.id) !== s) { remembered.delete(s.id); return; }   // closed
+    if (!s.claudeSessionId) return;
+    const key = `${s.claudeSessionId} ${s.claudeAccountId ?? ""}`;
+    if (remembered.get(s.id) === key) return;
+    remembered.set(s.id, key);
+    accounts.remember(s.claudeSessionId, s.claudeAccountId);
+  });
   bus.on("deleted", () => gateway.broadcastEvent("archive-updated"));
   linker.start();
 
@@ -182,7 +203,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
   });
 
   const deps: AppDeps = {
-    config, auth, sessions, batch: new SessionBatch({ sessions }), transfer: new SessionTransfer({ sessions, groups, archive }), agents, automation, messages, groups, layout, stateStore, history, archive, favorites, gateway, linker,
+    config, auth, sessions, batch: new SessionBatch({ sessions }), transfer: new SessionTransfer({ sessions, groups, archive }), agents, automation, messages, groups, layout, stateStore, history, archive, favorites, gateway, linker, accounts,
     usage: new UsageService(scanner),
     sessionIndex: new SessionIndex(scanner, { projects: claude.projects, indexFile: claude.indexFile }),
     claudeMd: new ClaudeMdService({ projects: claude.projects, scanner }),

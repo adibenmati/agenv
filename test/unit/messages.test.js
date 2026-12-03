@@ -120,6 +120,17 @@ describe("MessageService", () => {
     assert.equal(r.svc.messages()[199].text, "m204");
     assert.ok(r.changes.length > 0);
   });
+
+  it("peers carry the account name of each session", () => {
+    const names = { acme: "Acme" };
+    const r = rig({ accountName: (id) => (id && names[id]) || "" });
+    r.add(1, "a").s.claudeAccountId = "acme";
+    r.add(2, "b").s.claudeAccountId = null;
+    r.add(3, "c").s.claudeAccountId = "gone";   // an account removed since: shown as the default account
+    assert.deepEqual(r.svc.peers().map((p) => [p.id, p.account]), [[1, "Acme"], [2, ""], [3, ""]]);
+    const plain = rig(); plain.add(1, "x").s.claudeAccountId = "acme";
+    assert.equal(plain.svc.peers()[0].account, "", "without accountName every peer is on the default account");
+  });
 });
 
 describe("tool detection for agent CLIs", () => {

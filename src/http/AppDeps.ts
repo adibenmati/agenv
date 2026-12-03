@@ -1,6 +1,7 @@
 import type { AgentService } from "../agents/AgentService";
 import type { AutomationService } from "../automation/AutomationService";
 import type { MessageService } from "../messaging/MessageService";
+import type { ClaudeAccounts } from "../claude/ClaudeAccounts";
 import type { ClaudeLinker } from "../claude/ClaudeLinker";
 import type { ClaudeMdService } from "../claude/ClaudeMdService";
 import type { SessionIndex } from "../claude/SessionIndex";
@@ -44,6 +45,8 @@ export interface AppDeps {
   favorites: FavoritesStore;
   gateway: WsGateway;
   linker: ClaudeLinker;
+  /** Claude subscriptions a session can run on (tokens stay inside; see ClaudeAccounts). */
+  accounts: ClaudeAccounts;
   usage: UsageService;
   sessionIndex: SessionIndex;
   claudeMd: ClaudeMdService;

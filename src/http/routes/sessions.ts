@@ -9,6 +9,13 @@ import { wrap } from "../errors";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
+/** A `claudeAccount` from a request body: an existing account id, or null for the user's own login. */
+function accountId(d: AppDeps, v: unknown): string | null {
+  if (v === null || v === "") return null;
+  if (typeof v !== "string" || !d.accounts.has(v)) throw new HttpError(400, "Unknown Claude account");
+  return v;
+}
+
 /** Sessions and everything that hangs off them: group folders, layout, history, archive, favorites, quick-launch. */
 export function sessionsRouter(d: AppDeps): Router {
   const r = Router();
@@ -26,18 +33,22 @@ export function sessionsRouter(d: AppDeps): Router {
 
   r.post("/api/sessions", auth, wrap((req, res) => {
     const b = req.body || {};
+    // Left out: the account the command's conversation ran on, if any (see SessionManager's accountFor).
+    const claudeAccountId = b.claudeAccount === undefined ? undefined : accountId(d, b.claudeAccount);
     const s = d.sessions.create({
       cwd: str(b.cwd), name: b.name || "", group: GroupRegistry.normalize(b.group),
-      runCommand: b.command || null, restoreScrollback: false,
+      runCommand: b.command || null, restoreScrollback: false, claudeAccountId,
     });
     d.stateStore.saveNow();
     console.log(`[agenv] Session ${s.id} created from browser in ${s.cwd} (${d.sessions.size} total)`);
-    res.json({ id: s.id, name: s.name, cwd: s.cwd, tool: s.detectedTool, created: s.created, status: s.status, group: s.group });
+    res.json({ id: s.id, name: s.name, cwd: s.cwd, tool: s.detectedTool, created: s.created, status: s.status, group: s.group, claudeAccountId: s.claudeAccountId });
   }));
 
   r.put("/api/sessions/:id", auth, wrap(async (req, res) => {
     const s = sessionOr404(req.params.id);
     const b = req.body || {};
+    // Checked before anything changes, so a bad account leaves the session untouched.
+    const claudeAccountId = b.claudeAccount === undefined ? undefined : accountId(d, b.claudeAccount);
     let renamed: string | null = null;
     if (b.name != null) {
       const name = String(b.name).slice(0, 64);
@@ -49,6 +60,8 @@ export function sessionsRouter(d: AppDeps): Router {
     if (b.group != null) s.group = GroupRegistry.normalize(b.group);
     if (b.model !== undefined) s.model = parseModel(b.model);
     if (b.effort !== undefined) s.effort = parseEffort(b.effort);
+    // The shell's environment is fixed when it starts: a new account applies from the next wake or restart.
+    if (claudeAccountId !== undefined) s.claudeAccountId = claudeAccountId;
     d.stateStore.save();
 
     // Carry a rename over to the Claude conversation running in this session, so /resume and "Continue Agent"

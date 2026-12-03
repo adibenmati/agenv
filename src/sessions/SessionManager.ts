@@ -27,6 +27,8 @@ export interface SessionManagerOptions {
   env?: NodeJS.ProcessEnv;
   /** Extra environment for one session's shell (how a session finds the agenv API to message its peers). */
   sessionEnv?: (s: Session) => Record<string, string>;
+  /** The Claude account a new session starts on when the caller does not say (e.g. the one its conversation ran on). */
+  accountFor?: (o: CreateOptions) => string | null;
 }
 
 export interface CreateOptions {
@@ -35,6 +37,8 @@ export interface CreateOptions {
   group?: string;
   runCommand?: string | null;
   restoreScrollback?: boolean;
+  /** The Claude account to start on: an id, null for the user's own login, or undefined to let `accountFor` decide. */
+  claudeAccountId?: string | null;
 }
 
 /**
@@ -68,6 +72,7 @@ export class SessionManager {
     const id = this.nextId++;
     const s = this.makeSession(id, {
       cwd: opts.cwd, name: opts.name, group: opts.group, runCommand: opts.runCommand,
+      claudeAccountId: opts.claudeAccountId !== undefined ? opts.claudeAccountId : (this.o.accountFor?.(opts) ?? null),
       loadScrollback: opts.restoreScrollback === true,
     });
     this.sessions.set(id, s);
@@ -92,6 +97,7 @@ export class SessionManager {
         name: r.name || "", tool: r.tool || "terminal", lastCommand: r.lastCommand || "",
         launchCommand: r.launchCommand || "", userNamed: r.userNamed || false, model: r.model, effort: r.effort,
         group: r.group || "", note: r.note || "", claudeSessionId: r.claudeSessionId || null,
+        claudeAccountId: r.claudeAccountId || null,
         created: r.created, lastActivity: r.lastActivity, loadScrollback: true,
       });
       this.sessions.set(id, s);
@@ -125,14 +131,14 @@ export class SessionManager {
   }
 
   private makeSession(id: number, o: {
-    cwd?: string; name?: string; group?: string; note?: string; claudeSessionId?: string | null; tool?: string;
+    cwd?: string; name?: string; group?: string; note?: string; claudeSessionId?: string | null; claudeAccountId?: string | null; tool?: string;
     lastCommand?: string; launchCommand?: string; userNamed?: boolean; model?: string; effort?: string; created?: number; lastActivity?: number;
     runCommand?: string | null; loadScrollback: boolean;
   }): Session {
     const saved = o.loadScrollback ? this.o.scrollbackStore.load(id) : null;
     return new Session({
       id, name: o.name, cwd: o.cwd || process.cwd(), group: o.group, note: o.note,
-      claudeSessionId: o.claudeSessionId, tool: o.tool, lastCommand: o.lastCommand, launchCommand: o.launchCommand,
+      claudeSessionId: o.claudeSessionId, claudeAccountId: o.claudeAccountId, tool: o.tool, lastCommand: o.lastCommand, launchCommand: o.launchCommand,
       userNamed: o.userNamed, model: o.model, effort: o.effort, created: o.created, lastActivity: o.lastActivity, runCommand: o.runCommand,
       cols: this.o.defaultCols, rows: this.o.defaultRows,
       scrollback: saved ? new Scrollback(saved) : undefined,
@@ -228,6 +234,7 @@ export class SessionManager {
         name: s.name || "", cwd: s.cwd, tool: s.detectedTool || "terminal",
         lastCommand: s.lastCommand || "", launchCommand: s.launchCommand || "",
         group: s.group || "", claudeSessionId: s.claudeSessionId || null, model: s.model || "", effort: s.effort || "",
+        claudeAccountId: s.claudeAccountId || null,
         created: s.created, lastActivity: s.lastActivity, closed: Date.now(),
       });
     } catch (e: any) {

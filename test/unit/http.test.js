@@ -145,7 +145,7 @@ describe("the wired application", () => {
   });
   it("creates, lists, renames, groups and deletes sessions; the limit is enforced", async () => {
     const a = (await call(port, "POST", "/api/sessions", { body: { name: "alpha", group: " p / q " } })).body;
-    assert.deepEqual(Object.keys(a).sort(), ["created", "cwd", "group", "id", "name", "status", "tool"]); assert.equal(a.group, "p/q"); assert.equal(ptys.length, 1);
+    assert.deepEqual(Object.keys(a).sort(), ["claudeAccountId", "created", "cwd", "group", "id", "name", "status", "tool"]); assert.equal(a.group, "p/q"); assert.equal(ptys.length, 1);
     const put = await call(port, "PUT", `/api/sessions/${a.id}`, { body: { name: "beta", note: "hi", group: "p" } }); assert.deepEqual(put.body, { ok: true, claudeRenamed: false });
     const list = (await call(port, "GET", "/api/sessions")).body; assert.equal(list.length, 1); assert.equal(list[0].name, "beta"); assert.equal(list[0].note, "hi"); assert.equal(list[0].group, "p"); assert.equal(list[0].clients, 0); assert.equal(list[0].live, true);
     assert.equal((await call(port, "PUT", "/api/sessions/999", { body: { name: "x" } })).status, 404);

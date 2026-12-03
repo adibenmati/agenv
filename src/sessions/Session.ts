@@ -16,6 +16,7 @@ export interface SessionInit {
   userNamed?: boolean;
   model?: string;
   effort?: string;
+  claudeAccountId?: string | null;
   created?: number;
   lastActivity?: number;
   /** Command typed into the shell shortly after it starts; also remembered as the launch command. */
@@ -46,6 +47,8 @@ export class Session {
   /** Model alias and effort level for this session's Claude ("" = default); used when agenv resumes it. */
   model: string;
   effort: string;
+  /** The Claude account its shell gets the token of (null = the user's own login). Applied when the shell starts. */
+  claudeAccountId: string | null;
   status: SessionStatus = "idle";
   /** What it is working on now (see activity.ts), and the last few things it worked on. */
   activity: Activity | null = null;
@@ -77,6 +80,7 @@ export class Session {
     this.userNamed = !!o.userNamed;
     this.model = o.model || "";
     this.effort = o.effort || "";
+    this.claudeAccountId = o.claudeAccountId || null;
     this.created = o.created || now;
     this.lastActivity = o.lastActivity || now;
     this.analytics = { inputTokens: 0, outputTokens: 0, estimatedCost: 0, commandCount: 0, turnCount: 0, startTime: now };
@@ -97,6 +101,7 @@ export class Session {
       model: this.model || "", effort: this.effort || "",
       group: this.group || "", note: this.note || "",
       claudeSessionId: this.claudeSessionId || null,
+      claudeAccountId: this.claudeAccountId || null,
       created: this.created || Date.now(),
       lastActivity: this.lastActivity || Date.now(),
     };
@@ -112,6 +117,7 @@ export class Session {
       note: this.note || "", analytics: this.analytics || {},
       claudeSessionId: this.claudeSessionId || null, claudeRunning: !!this.claudeRunning,
       model: this.model || "", effort: this.effort || "",
+      claudeAccountId: this.claudeAccountId || null,
       activity: this.activity ? { ...this.activity } : null,
       // false = restored tab whose shell hasn't been started yet
       live: !!this.live,

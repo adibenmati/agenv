@@ -28,6 +28,8 @@ export interface Peer {
   /** "busy" while the terminal printed something a moment ago; a message waits for "idle". */
   state: "idle" | "busy";
   live: boolean;
+  /** Name of the Claude account the session runs on; "" for the user's own login (or an account removed since). */
+  account: string;
 }
 
 export interface BroadcastResult {
@@ -52,6 +54,8 @@ export interface MessageServiceOptions {
   submitDelayMs?: number;
   /** Poll interval of the delivery loop; 0 = no timer (tests call pump()). */
   tickMs?: number;
+  /** Name of a Claude account by id ("" for none or an unknown one); without it every peer shows the default account. */
+  accountName?: (id: string | null) => string;
 }
 
 /** CLIs that read a typed line as a prompt; anything else (a bare shell, ssh, python) would run the text as a command. */
@@ -115,6 +119,7 @@ export class MessageService {
     return this.o.sessions.all().map((s) => ({
       id: s.id, name: s.name, tool: s.detectedTool || "terminal", live: !!(s.live && s.pty),
       state: this.isQuiet(s.id) ? "idle" : "busy",
+      account: (s.claudeAccountId && this.o.accountName?.(s.claudeAccountId)) || "",
     }));
   }
 
