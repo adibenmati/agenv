@@ -26,7 +26,7 @@ export function claudeRouter(d: AppDeps): Router {
     // `account=<id>`: conversations recorded on that account (a removed account's history still counts);
     // `account=default`: conversations with no recorded account. Absent: all.
     const account = str(req.query.account);
-    const conversation = account ? (id: string) => (d.accounts.forConversation(id) ?? "default") === account : undefined;
+    const conversation = account ? d.accounts.onAccount(account) : undefined;
     res.json(await d.usage.query({ from: str(req.query.from), to: str(req.query.to), provider: str(req.query.provider), conversation }));
   }));
 

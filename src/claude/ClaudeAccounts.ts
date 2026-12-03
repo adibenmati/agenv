@@ -130,6 +130,15 @@ export class ClaudeAccounts {
     return Object.prototype.hasOwnProperty.call(conv, conversationId) ? conv[conversationId] : null;
   }
 
+  /**
+   * A predicate over conversation ids for "ran on this account" (`"default"`: ran on none). It reads the store once,
+   * when built, so filtering thousands of transcripts costs one load rather than one per transcript.
+   */
+  onAccount(account: string): (conversationId: string) => boolean {
+    const conv = { ...this.load().conversations };
+    return (id) => (Object.prototype.hasOwnProperty.call(conv, id) ? conv[id] : "default") === account;
+  }
+
   /** The account of the conversation a `claude --resume <id>` / `--session-id <id>` command line continues. */
   forCommand(cmd: string | null | undefined): string | null {
     return this.forConversation(ClaudeLinker.idFromCommand(cmd ?? ""));

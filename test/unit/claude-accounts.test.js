@@ -133,3 +133,18 @@ describe("ClaudeAccounts", () => {
     assert.ok(!TOKEN_RE.test("sk-ant-oat01-short"));
   });
 });
+
+describe("ClaudeAccounts.onAccount", () => {
+  it("answers for many conversations from one store load, and ignores later changes", () => {
+    const { svc, store } = rig({ accounts: [], conversations: { c1: "acme0001", c2: "gone0000" } });
+    let loads = 0; const load = store.load; store.load = () => { loads++; return load(); };
+    const acme = svc.onAccount("acme0001"), gone = svc.onAccount("gone0000"), none = svc.onAccount("default");
+    assert.equal(loads, 3, "one load per predicate built");
+    loads = 0;
+    const ids = ["c1", "c2", "c3", ...Array.from({ length: 1000 }, (_, i) => "x" + i)];
+    assert.deepEqual(ids.filter(acme), ["c1"]); assert.deepEqual(ids.filter(gone), ["c2"]);
+    assert.equal(ids.filter(none).length, 1001, "unmapped conversations are the default account's");
+    assert.equal(none("toString"), true, "an id that is an Object.prototype name is not a mapping");
+    assert.equal(loads, 0, "filtering never touches the store");
+  });
+});

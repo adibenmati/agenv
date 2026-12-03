@@ -118,6 +118,8 @@ describe("usage by Claude account", () => {
 
   it("account=<id> counts only conversations that ran on that account", async () => {
     assert.equal(await input("?account=acme0001"), 1);
+    const r = await get("/api/claude-usage?account=acme0001", { port: server.port });
+    assert.deepEqual(r.body.sessions.map((s) => s.file), [ON_ACME + ".jsonl"], "sessions follow the filter too");
     assert.equal(await input("?account=gone0000"), 10, "a removed account's history is still counted");
     assert.equal(await input("?account=nobody"), 0);
   });
