@@ -131,6 +131,17 @@ describe("MessageService", () => {
     const plain = rig(); plain.add(1, "x").s.claudeAccountId = "acme";
     assert.equal(plain.svc.peers()[0].account, "", "without accountName every peer is on the default account");
   });
+
+  it("a sign-in tab (ephemeral) is no peer and cannot be messaged, by name, id or broadcast", () => {
+    const r = rig(); r.add(1, "a"); const sign = r.add(2, "Sign in: beta"); sign.s.ephemeral = true;
+    assert.deepEqual(r.svc.peers().map((p) => p.id), [1]);
+    reject(() => r.svc.send(1, "Sign in: beta", "hi"), 404, /No session named/);
+    reject(() => r.svc.send(1, "#2", "hi"), 404, /No session named/);
+    reject(() => r.svc.send(2, "a", "hi"), 404, /Sending session not found/);
+    assert.deepEqual(r.svc.sendMany(1, "hi all").map((x) => x.id), []);
+    assert.deepEqual(r.svc.broadcast("/status").map((x) => x.id), [1]);
+    assert.deepEqual(sign.written, []);
+  });
 });
 
 describe("tool detection for agent CLIs", () => {
