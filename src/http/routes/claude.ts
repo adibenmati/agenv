@@ -22,8 +22,13 @@ export function claudeRouter(d: AppDeps): Router {
   }));
 
   // ---- Claude Code usage (reads ~/.claude/projects/*.jsonl) ----
-  r.get("/api/claude-usage", auth, wrap(async (req, res) =>
-    res.json(await d.usage.query({ from: str(req.query.from), to: str(req.query.to), provider: str(req.query.provider) }))));
+  r.get("/api/claude-usage", auth, wrap(async (req, res) => {
+    // `account=<id>`: conversations recorded on that account (a removed account's history still counts);
+    // `account=default`: conversations with no recorded account. Absent: all.
+    const account = str(req.query.account);
+    const conversation = account ? (id: string) => (d.accounts.forConversation(id) ?? "default") === account : undefined;
+    res.json(await d.usage.query({ from: str(req.query.from), to: str(req.query.to), provider: str(req.query.provider), conversation }));
+  }));
 
   // ---- Claude session index (search & reuse past agent conversations) ----
   r.get("/api/claude/sessions", auth, wrap(async (req, res) => res.json(await d.sessionIndex.build(req.query.refresh === "1"))));

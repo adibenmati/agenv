@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const { startServer, makeTempHome, get } = require("./helpers");
+const { startServer, stopProcess, makeTempHome, get } = require("./helpers");
+const { Crypto } = require("../dist/core/Crypto");
 
 function usageLine(id, ts, input, output, model = "claude-sonnet-4") {
   return JSON.stringify({
@@ -88,5 +89,42 @@ describe("Claude transcript scanning", () => {
     const p = r.body.find((x) => x.dir === "proj" || x.name === "proj");
     assert.ok(p, "project listed: " + JSON.stringify(r.body));
     assert.equal(p.path.replace(/\\/g, "/"), "/tmp/proj");
+  });
+});
+
+describe("usage by Claude account", () => {
+  const ON_ACME = "11111111-2222-3333-4444-555555555555";
+  const ON_GONE = "22222222-2222-3333-4444-555555555555";
+  const ON_NONE = "33333333-2222-3333-4444-555555555555";
+  let server, home;
+
+  before(async () => {
+    home = makeTempHome();
+    const projDir = path.join(home, ".claude", "projects", "proj");
+    fs.mkdirSync(projDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, ON_ACME + ".jsonl"), usageLine("msg_1", "2026-01-01T00:00:00Z", 1, 0));
+    fs.writeFileSync(path.join(projDir, ON_GONE + ".jsonl"), usageLine("msg_2", "2026-01-01T00:00:00Z", 10, 0));
+    fs.writeFileSync(path.join(projDir, ON_NONE + ".jsonl"), usageLine("msg_3", "2026-01-01T00:00:00Z", 100, 0));
+    // Written while the server is stopped; ON_GONE ran on an account that has since been removed.
+    fs.writeFileSync(path.join(home, ".agenv-claude-accounts.enc"), new Crypto(path.join(home, ".agenv.key")).encryptJSON({
+      accounts: [{ id: "acme0001", name: "Acme", created: 1, token: "sk-ant-oat01-" + "Acme_Token-".repeat(4) + "0001" }],
+      conversations: { [ON_ACME]: "acme0001", [ON_GONE]: "gone0000" },
+    }));
+    server = await startServer({ home, env: { AGENV_USAGE_REFRESH_MS: "0" } });
+  }, { timeout: 30000 });
+  after(() => stopProcess(server.proc));
+
+  const input = async (query) => (await get("/api/claude-usage" + query, { port: server.port })).body.totals.input;
+
+  it("account=<id> counts only conversations that ran on that account", async () => {
+    assert.equal(await input("?account=acme0001"), 1);
+    assert.equal(await input("?account=gone0000"), 10, "a removed account's history is still counted");
+    assert.equal(await input("?account=nobody"), 0);
+  });
+
+  it("account=default counts only conversations on no account; no param counts all, as before", async () => {
+    assert.equal(await input("?account=default"), 100);
+    assert.equal(await input(""), 111);
+    assert.equal(await input("?account="), 111);
   });
 });
