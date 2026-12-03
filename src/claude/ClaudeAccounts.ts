@@ -28,6 +28,8 @@ export interface ClaudeAccountsOptions {
 /** Between these two lines `claude setup-token` prints the token (wrapped to the terminal width). */
 const TOKEN_START = "Your OAuth token (valid for 1 year):";
 const TOKEN_END = "Store this token securely";
+/** A setup-token is about 108 characters; anything much longer read off a screen is not one token. */
+const MAX_TOKEN_LEN = 200;
 
 /** Reads the token from a `claude setup-token` screen, or null until it is printed in full. */
 export function parseSetupToken(screen: string): string | null {
@@ -38,7 +40,8 @@ export function parseSetupToken(screen: string): string | null {
     const start = plain.lastIndexOf(TOKEN_START, end);
     if (start < 0) continue;
     const token = plain.slice(start + TOKEN_START.length, end).replace(/\s+/g, "");
-    if (TOKEN_RE.test(token)) return token;
+    // Two tokens drawn together (a redraw between the markers) would still match TOKEN_RE: refuse them.
+    if (token.length <= MAX_TOKEN_LEN && token.indexOf("sk-ant-", 1) < 0 && TOKEN_RE.test(token)) return token;
   }
   return null;
 }

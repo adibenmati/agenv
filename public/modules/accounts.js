@@ -47,6 +47,24 @@ export async function refresh() {
 
 export function list() { return accounts.slice(); }
 
+/** `id` when that account exists, otherwise null (the user's own login): for passing an inherited account on. */
+export async function existing(id) {
+  if (!id) return null;
+  if (loaded) await loaded;
+  return accounts.some((a) => a.id === id) ? id : null;
+}
+
+/**
+ * After a session was made to continue something (a closed tab, a conversation): if it was on an account that has been
+ * removed since, it runs on the user's own login, and a toast says so. `accountIds`: the ids it was or is on.
+ */
+export async function warnIfRemoved(label, ...accountIds) {
+  if (loaded) await loaded;
+  if (!loadedOnce) return;
+  if (!accountIds.some((id) => id && !accounts.some((a) => a.id === id))) return;
+  toast((label || "This session") + " ran on a Claude account that was removed; this terminal uses your default login", "info");
+}
+
 /** Name of an account: "" for the user's own login (null), "removed account" for an id that is no longer there. */
 export function nameOf(id) {
   if (!id) return "";
@@ -151,10 +169,15 @@ export async function checkSignIns() {
   if (signIns.size === 0) return;
   let live;
   try { live = new Set(((await request("/api/sessions")) || []).map((s) => s.id)); } catch { return; }
-  for (const [sid, name] of [...signIns]) {
-    if (live.has(sid)) continue;
+  const ended = [...signIns].filter(([sid]) => !live.has(sid));
+  if (ended.length === 0) return;
+  for (const [sid] of ended) {
     signIns.delete(sid);
     if (_closeSessionTabs) _closeSessionTabs(sid);
+  }
+  // The account list may not have caught up yet (the tab's exit can come before the "accounts updated" event).
+  await refresh();
+  for (const [, name] of ended) {
     if (accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) toast("Account " + name + " added", "success");
   }
 }
@@ -171,7 +194,7 @@ async function startSignIn() {
   try {
     const r = await request("/api/claude-accounts/sign-in", json("POST", { name: name.trim() }));
     signIns.set(r.sessionId, name.trim());
-    if (_openSessionTab) await _openSessionTab({ id: r.sessionId, name: "Sign in: " + name.trim(), ephemeral: true, claudeAccountId: null, tool: "claude" });
+    if (_openSessionTab) await _openSessionTab({ id: r.sessionId, name: "Sign in: " + name.trim(), ephemeral: true, claudeAccountId: null });
     // The token may have been read already, before the tab was there to close.
     await refresh();
     await checkSignIns();

@@ -207,16 +207,18 @@ sidebar.init({
   },
   getDefaultAgent() { return buildAgentCommand(); },
   async onLaunchAgent(dir, command) {
-    showTerminals();
     // If command was the raw agent name, build the full command with settings
     const fullCmd = command.includes("--") ? command : buildAgentCommand({ agent: command });
     const toolName = fullCmd.split(/\s/)[0];
     const name = toolName.charAt(0).toUpperCase() + toolName.slice(1);
+    const account = await pickForTool(toolName);
+    if (account === undefined) return;
+    showTerminals();
     try {
       const resp = await fetch(api("/api/quick-launch"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command: fullCmd, name, cwd: dir }),
+        body: JSON.stringify(withAccount({ command: fullCmd, name, cwd: dir }, account)),
       });
       if (!resp.ok) return;
       const data = await resp.json();
@@ -339,7 +341,12 @@ sessionsPanel.init({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!resp.ok) { tabs.createWorkspace("Terminal"); return; }
+      if (!resp.ok) {
+        // A terminal on the chosen account could not be made: say so, never fall back to one on another login.
+        if (account) { const err = await resp.json().catch(() => null); notif.showToast(null, (err && err.error) || "Could not create the terminal", "error"); return; }
+        tabs.createWorkspace("Terminal");
+        return;
+      }
       const data = await resp.json();
       if (opts && opts.group) {
         // Assign group to the new session
@@ -352,7 +359,8 @@ sessionsPanel.init({
       tabs.setSessionMeta(data.id, data);
       await tabs.createWorkspace(data.name || "Terminal", data.id);
       sessionsPanel.refresh();
-    } catch {
+    } catch (e) {
+      if (account) { notif.showToast(null, "Could not create the terminal: " + e.message, "error"); return; }
       tabs.createWorkspace("Terminal");
     }
   },
@@ -383,11 +391,14 @@ sessionsPanel.init({
       }
       command = buildAgentCommand({ continue: true, resumeId: entry.claudeSessionId || null, model: entry.model, effort: entry.effort });
     }
+    // Back on the account it ran on; one that was removed since is left out (the session then runs on the user's own
+    // login, and a toast says so below).
+    const account = await claudeAccounts.existing(entry.claudeAccountId);
     try {
       const resp = await fetch(api("/api/sessions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, name: entry.name || "", group: entry.group || "", command }),
+        body: JSON.stringify(withAccount({ cwd, name: entry.name || "", group: entry.group || "", command }, account)),
       });
       if (!resp.ok) { notif.showToast(null, "Could not reopen session", "error"); return; }
       const data = await resp.json();
@@ -402,6 +413,7 @@ sessionsPanel.init({
       tabs.setSessionMeta(data.id, data);
       tabs.createWorkspace(entry.name || data.name || "Session " + data.id, data.id, data);
       sessionsPanel.refresh();
+      claudeAccounts.warnIfRemoved(entry.name || data.name, entry.claudeAccountId, data.claudeAccountId);
     } catch {}
   },
 });
@@ -429,14 +441,14 @@ claudeSearch.init({
         tabs.setSessionMeta(data.id, { ...data, tool: toolName });
         await tabs.createWorkspace(name + " \u2014 " + (cwd || "").replace(/\\/g, "/").split("/").pop(), data.id);
         activatePanel("files");
+        claudeAccounts.warnIfRemoved("This conversation", data.claudeAccountId);
       }
     } catch (e) {
       notif.showToast(null, "Failed to resume: " + e.message, "error");
     }
   },
   async onOpenInTerminal(cwd) {
-    showTerminals();
-    await createSessionInDir(cwd);
+    await createSessionInDir(cwd);   // it shows the terminals once the account is picked
   },
   onForkConversation(id, cwd) { agentsPanel.forkConversation(id, cwd); },
   onMakeAgent(id, cwd) { openAgentDialog({ sourceConversationId: id, cwd }); },
@@ -456,6 +468,7 @@ async function openSessionTab(session) {
   tabs.setSessionMeta(session.id, session);
   if (!tabs.revealSession(session.id)) await tabs.createWorkspace(session.name || "Session " + session.id, session.id, session);
   sessionsPanel.refresh();
+  claudeAccounts.warnIfRemoved(session.name, session.claudeAccountId);
 }
 
 agentsPanel.init({
@@ -511,8 +524,7 @@ tabs.onTabClosed((sids) => {
 claudeMd.init({
   panel: $("claudemd-panel"),
   onOpenInTerminal(cwd) {
-    showTerminals();
-    createSessionInDir(cwd);
+    createSessionInDir(cwd);   // it shows the terminals once the account is picked
   },
   onSendToTerminal(text) {
     const paneId = tabs.getActivePaneId();
@@ -995,6 +1007,9 @@ function renderDashboard() {
 // auto-opened and bottom terminal available via Ctrl+`
 
 async function launchAgentWindow(toolCommand, toolName) {
+  // Claude asks which account to run on (no question when there are none); closing the picker launches nothing.
+  const account = await pickForTool(toolCommand);
+  if (account === undefined) return;
   showTerminals();
 
   // Build full command with model/flags settings for Claude
@@ -1006,7 +1021,7 @@ async function launchAgentWindow(toolCommand, toolName) {
     const resp = await fetch(api("/api/quick-launch"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: fullCmd, name: toolName }),
+      body: JSON.stringify(withAccount({ command: fullCmd, name: toolName }, account)),
     });
     if (!resp.ok) { showDashboard(); return; }
     data = await resp.json();
@@ -1023,6 +1038,17 @@ async function launchAgentWindow(toolCommand, toolName) {
 
   // Auto-open sidebar with explorer
   activatePanel("files");
+}
+
+/** The Claude account for a new terminal running `tool`: asked for Claude only (null: the user's own login; undefined: cancelled). */
+async function pickForTool(tool) {
+  return tool === "claude" ? claudeAccounts.pick() : null;
+}
+
+/** A create/quick-launch body with `claudeAccount` added when one was chosen (left out otherwise, as before accounts). */
+function withAccount(body, account) {
+  if (account) body.claudeAccount = account;
+  return body;
 }
 
 // Quick-launch helper for non-agent tools
@@ -1062,14 +1088,16 @@ async function createSessionInDir(dir) {
 
 // Launch an agent CLI in a specific directory
 async function launchAgentInDir(dir, command) {
-  showTerminals();
   const toolName = command.split(/\s/)[0];
   const name = toolName.charAt(0).toUpperCase() + toolName.slice(1);
+  const account = await pickForTool(toolName);
+  if (account === undefined) return;
+  showTerminals();
   try {
     const resp = await fetch(api("/api/quick-launch"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command, name, cwd: dir }),
+      body: JSON.stringify(withAccount({ command, name, cwd: dir }, account)),
     });
     if (!resp.ok) return;
     const data = await resp.json();
@@ -2131,27 +2159,15 @@ if (RT.sessions && RT.sessions.length) {
 (async () => {
   const layout = RT.workspaceLayout;
   if (layout && Array.isArray(layout) && layout.length > 0) {
-    // Validate that the sessions referenced in the layout still exist
+    // Panes of sessions that are gone (closed meanwhile, or a sign-in tab from before a restart) are left out; the
+    // rest of the layout still comes back.
     const activeSids = new Set((RT.sessions || []).map(s => s.id));
-    const layoutValid = layout.every(ws => {
-      if (!ws.rootNode) return false;
-      const sids = collectNodeSessionIds(ws.rootNode);
-      return sids.length > 0 && sids.every(sid => activeSids.has(sid));
-    });
-    if (layoutValid) {
-      showTerminals();
-      const restored = await tabs.restoreLayout(layout);
-      if (restored) return;
-    }
+    showTerminals();
+    const restored = await tabs.restoreLayout(layout, (sid) => activeSids.has(sid));
+    if (restored) return;
   }
   showDashboard();
 })();
-
-function collectNodeSessionIds(node) {
-  if (!node) return [];
-  if (node.type === "leaf") return [node.sessionId];
-  return (node.children || []).flatMap(c => collectNodeSessionIds(c));
-}
 
 // The ✎ button on a pane header opens that pane's writing box.
 document.addEventListener("click", (e) => {

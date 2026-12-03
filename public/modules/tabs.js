@@ -61,7 +61,8 @@ export function init(els) {
 // ---------------------------------------------------------------------------
 
 function serializeLayout() {
-  return workspaces.map(ws => {
+  // A Claude sign-in tab is temporary: its session never outlives agenv, so it is not part of the saved layout.
+  return workspaces.filter(ws => !(ws.rootNode && allLeaves(ws.rootNode).some(l => isSignInSession(l.sessionId)))).map(ws => {
     if (ws.type === "editor") {
       return { type: "editor", name: ws.name, filePath: ws.filePath, isActive: ws.id === activeWsId };
     }
@@ -99,11 +100,13 @@ function scheduleSaveLayout() {
 }
 
 /**
- * Restore workspace layout from server-provided data.
+ * Restore workspace layout from server-provided data. With `sessionExists`, panes of sessions that are gone are left
+ * out (a split with one pane left becomes that pane; a tab with none is dropped) instead of giving up on the layout.
  * Returns true if layout was restored, false if nothing to restore.
  */
-export async function restoreLayout(layout) {
+export async function restoreLayout(layout, sessionExists) {
   if (!layout || !Array.isArray(layout) || layout.length === 0) return false;
+  if (sessionExists) layout = layout.map(ws => (ws && ws.rootNode ? { ...ws, rootNode: pruneSavedNode(ws.rootNode, sessionExists) } : ws));
 
   let activeIndex = 0;
   for (let i = 0; i < layout.length; i++) {
@@ -147,6 +150,16 @@ export async function restoreLayout(layout) {
   renderTabBar();
   switchWorkspace(workspaces[activeIndex].id);
   return true;
+}
+
+/** A saved layout node without the panes whose session is gone; null when none is left. */
+function pruneSavedNode(node, sessionExists) {
+  if (!node) return null;
+  if (node.type === "leaf") return sessionExists(node.sessionId) ? node : null;
+  const children = (node.children || []).map(c => pruneSavedNode(c, sessionExists)).filter(Boolean);
+  if (children.length === 0) return null;
+  if (children.length === 1) return children[0];
+  return { ...node, children, ratio: children.length === (node.children || []).length ? node.ratio : undefined };
 }
 
 function collectSessionIds(node) {
@@ -394,7 +407,9 @@ export async function splitActivePane(direction, opts) {
   splitting = true;
   let account;
   try {
-    account = currentMeta.claudeAccountId || (opts && opts.claudeAccount !== undefined ? opts.claudeAccount : await accounts.pick());
+    // An account removed since: the new pane is on the user's own login (the server would refuse the old id).
+    account = currentMeta.claudeAccountId ? await accounts.existing(currentMeta.claudeAccountId)
+      : (opts && opts.claudeAccount !== undefined ? opts.claudeAccount : await accounts.pick());
   } finally { splitting = false; }
   if (account === undefined) return;   // the picker was closed
   if (getActiveWorkspace() !== ws || !findLeafByPane(ws.rootNode, fromPane)) return;
@@ -1216,7 +1231,7 @@ export async function duplicateWorkspace(wsId) {
   if (!ws) return;
   const sid = firstLeaf(ws.rootNode)?.sessionId;
   const meta = sid != null ? getSessionMeta(sid) : {};
-  await createWorkspace(ws.name + " (copy)", null, { cwd: meta.cwd, claudeAccount: meta.claudeAccountId || null });
+  await createWorkspace(ws.name + " (copy)", null, { cwd: meta.cwd, claudeAccount: await accounts.existing(meta.claudeAccountId) });
 }
 
 // ---------------------------------------------------------------------------

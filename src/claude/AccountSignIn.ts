@@ -10,6 +10,8 @@ import { parseSetupToken } from "./ClaudeAccounts";
 
 /** How much of a sign-in's output is kept to look for the token in (the newest part). */
 const MAX_BUFFER = 64 * 1024;
+/** Throwaway config folders are named `<prefix><pid of the agenv that made it>-<random>`. */
+const DIR_PREFIX = "agenv-claude-signin-";
 
 interface Pending { name: string; dir: string; buf: string; done: boolean }
 
@@ -34,7 +36,11 @@ export class AccountSignIn {
   constructor(private readonly o: AccountSignInOptions) {
     o.bus.on("output", this.onOutput);
     o.bus.on("deleted", this.onDeleted);
+    // Folders left by an agenv that crashed or was killed in the middle of a sign-in.
+    removeLeftovers(this.tmpRoot);
   }
+
+  private get tmpRoot(): string { return this.o.tmpRoot ?? os.tmpdir(); }
 
   /** Start a sign-in for a new account called `name` (checked first: 400 bad name, 409 taken or already signing in). */
   start(name: unknown): { sessionId: number } {
@@ -43,7 +49,7 @@ export class AccountSignIn {
     for (const p of this.pending.values()) {
       if (!p.done && p.name.toLowerCase() === lower) throw new HttpError(409, `a sign-in for "${n}" is already running`);
     }
-    const dir = fs.mkdtempSync(path.join(this.o.tmpRoot ?? os.tmpdir(), "agenv-claude-signin-"));
+    const dir = fs.mkdtempSync(path.join(this.tmpRoot, `${DIR_PREFIX}${process.pid}-`));
     let s: Session;
     try {
       s = this.o.sessions.create({
@@ -99,6 +105,26 @@ export class AccountSignIn {
 function removeDir(dir: string): void {
   fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     .catch((e) => console.error(`[agenv] Could not remove ${dir}: ${e.message}`));
+}
+
+/**
+ * Removes the sign-in folders (our prefix only) in `root` whose agenv is gone. One of an agenv that is still running
+ * (its pid is in the name) stays: another agenv on this machine may be in the middle of a sign-in.
+ */
+export function removeLeftovers(root: string): void {
+  let names: string[];
+  try { names = fs.readdirSync(root); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(DIR_PREFIX)) continue;
+    const m = /^(\d+)-/.exec(name.slice(DIR_PREFIX.length));
+    if (m && isRunning(Number(m[1]))) continue;
+    removeDir(path.join(root, name));
+  }
+}
+
+function isRunning(pid: number): boolean {
+  if (pid === process.pid) return true;
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
 function removeDirSync(dir: string): void {

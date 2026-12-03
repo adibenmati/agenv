@@ -122,14 +122,20 @@ describe("MessageService", () => {
   });
 
   it("peers carry the account name of each session", () => {
-    const names = { acme: "Acme" };
-    const r = rig({ accountName: (id) => (id && names[id]) || "" });
+    let reads = 0;
+    const r = rig({ accountNames: () => { reads++; return new Map([["acme", "Acme"]]); } });
     r.add(1, "a").s.claudeAccountId = "acme";
     r.add(2, "b").s.claudeAccountId = null;
     r.add(3, "c").s.claudeAccountId = "gone";   // an account removed since: shown as the default account
-    assert.deepEqual(r.svc.peers().map((p) => [p.id, p.account]), [[1, "Acme"], [2, ""], [3, ""]]);
+    r.add(4, "d").s.claudeAccountId = "acme";
+    assert.deepEqual(r.svc.peers().map((p) => [p.id, p.account]), [[1, "Acme"], [2, ""], [3, ""], [4, "Acme"]]);
+    assert.equal(reads, 1, "the account names are read once per peers() call, not once per peer");
     const plain = rig(); plain.add(1, "x").s.claudeAccountId = "acme";
-    assert.equal(plain.svc.peers()[0].account, "", "without accountName every peer is on the default account");
+    assert.equal(plain.svc.peers()[0].account, "", "without accountNames every peer is on the default account");
+    let none = 0;
+    const noAccounts = rig({ accountNames: () => { none++; return new Map(); } }); noAccounts.add(1, "x");
+    noAccounts.svc.peers();
+    assert.equal(none, 0, "no session on an account: the account store is not read at all");
   });
 
   it("a sign-in tab (ephemeral) is no peer and cannot be messaged, by name, id or broadcast", () => {

@@ -126,7 +126,7 @@ export class SessionManager {
         cwd: r.cwd && this.o.isRealDir(r.cwd) ? r.cwd : process.cwd(),
         name: r.name, tool: r.tool || "terminal", lastCommand: r.lastCommand, launchCommand: r.launchCommand,
         userNamed: r.userNamed, model: r.model, effort: r.effort, group: r.group, note: r.note, claudeSessionId: r.claudeSessionId,
-        created: r.created, lastActivity: r.lastActivity, loadScrollback: false,
+        claudeAccountId: r.claudeAccountId || null, created: r.created, lastActivity: r.lastActivity, loadScrollback: false,
       });
       this.sessions.set(id, s);
       this.o.bus.emit("changed", s);

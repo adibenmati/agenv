@@ -2,7 +2,13 @@
 "use strict";
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawnSync } = require("child_process");
 const { ClaudeAccounts, parseSetupToken, TOKEN_RE } = require("../../dist/claude/ClaudeAccounts");
+const { AccountSignIn, removeLeftovers } = require("../../dist/claude/AccountSignIn");
+const { TypedEmitter } = require("../../dist/core/TypedEmitter");
 
 const T1 = "sk-ant-oat01-" + "a".repeat(30) + "WXYZ";
 const T2 = "sk-ant-oat01-" + "b".repeat(30) + "_-QR";
@@ -131,6 +137,42 @@ describe("ClaudeAccounts", () => {
     assert.equal(parseSetupToken("Paste code here if prompted >"), null);
     assert.ok(TOKEN_RE.test(T1));
     assert.ok(!TOKEN_RE.test("sk-ant-oat01-short"));
+  });
+
+  it("parseSetupToken refuses two tokens drawn together and anything over 200 characters", () => {
+    const one = "sk-ant-oat01-" + "A".repeat(95);
+    const wrap = (t) => "Your OAuth token (valid for 1 year):\r\n\r\n" + t + "\r\n\r\nStore this token securely.";
+    assert.equal(parseSetupToken(wrap(one)), one);
+    assert.equal(parseSetupToken(wrap(one + "\r\n" + one)), null, "two tokens glued together are not one token");
+    assert.equal(parseSetupToken(wrap("sk-ant-oat01-" + "B".repeat(30) + "sk-ant-oat01-" + "C".repeat(30))), null);
+    assert.equal(parseSetupToken(wrap("sk-ant-oat01-" + "D".repeat(187))), "sk-ant-oat01-" + "D".repeat(187), "200 characters: still a token");
+    assert.equal(parseSetupToken(wrap("sk-ant-oat01-" + "D".repeat(188))), null, "201 characters: not a token");
+  });
+});
+
+describe("AccountSignIn leftovers", () => {
+  /** A pid that surely belongs to no running process: a child that has already exited. */
+  const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+  const waitGone = async (p) => { for (let i = 0; i < 100 && fs.existsSync(p); i++) await new Promise((r) => setTimeout(r, 50)); };
+
+  it("at startup removes the sign-in folders of an agenv that is gone, and nothing else", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "agenv-signin-root-"));
+    try {
+      const dead = path.join(root, `agenv-claude-signin-${deadPid()}-abc123`);
+      const legacy = path.join(root, "agenv-claude-signin-Xy12Zq");          // before the pid was in the name
+      const live = path.join(root, `agenv-claude-signin-${process.pid}-def456`);   // a running agenv's sign-in
+      const other = path.join(root, "agenv-something-else");
+      for (const d of [dead, legacy, live, other]) { fs.mkdirSync(d); fs.writeFileSync(path.join(d, "f"), "x"); }
+      const bus = new TypedEmitter();
+      const signIn = new AccountSignIn({ sessions: {}, bus, accounts: {}, onChange: () => {}, tmpRoot: root });
+      await waitGone(dead); await waitGone(legacy);
+      assert.equal(fs.existsSync(dead), false, "a dead agenv's folder is removed");
+      assert.equal(fs.existsSync(legacy), false, "an old-style folder is removed");
+      assert.equal(fs.existsSync(live), true, "a running agenv's folder stays");
+      assert.equal(fs.existsSync(other), true, "a folder without the prefix stays");
+      signIn.dispose();
+      removeLeftovers(path.join(root, "missing"));   // a temp root that is not there: no throw
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
 

@@ -10,7 +10,7 @@ const rec = process.env.FAKE_CLAUDE_RECORD;
 const configDir = process.env.CLAUDE_CONFIG_DIR || null;
 if (rec) {
   fs.appendFileSync(rec, JSON.stringify({
-    argv: process.argv.slice(2), configDir, configDirExisted: !!configDir && fs.existsSync(configDir),
+    pid: process.pid, argv: process.argv.slice(2), configDir, configDirExisted: !!configDir && fs.existsSync(configDir),
     apiKey: process.env.ANTHROPIC_API_KEY || "", oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN || "",
   }) + "\n");
 }

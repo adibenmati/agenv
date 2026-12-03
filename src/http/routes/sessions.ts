@@ -229,9 +229,11 @@ export function sessionsRouter(d: AppDeps): Router {
   r.post("/api/quick-launch", auth, wrap((req, res) => {
     if (d.sessions.isFull) throw new HttpError(400, "Max sessions reached");
     const b = req.body || {};
-    const s = d.sessions.create({ cwd: str(b.cwd) || process.cwd(), name: b.name || "", runCommand: b.command || "", restoreScrollback: false });
+    // Left out: the account the command's conversation ran on, if any (as for POST /api/sessions).
+    const claudeAccountId = b.claudeAccount === undefined ? undefined : accountId(d, b.claudeAccount);
+    const s = d.sessions.create({ cwd: str(b.cwd) || process.cwd(), name: b.name || "", runCommand: b.command || "", restoreScrollback: false, claudeAccountId });
     d.stateStore.save();
-    res.json({ id: s.id, name: s.name, cwd: s.cwd, tool: s.detectedTool, created: s.created });
+    res.json({ id: s.id, name: s.name, cwd: s.cwd, tool: s.detectedTool, created: s.created, claudeAccountId: s.claudeAccountId });
   }));
 
   // ---- Recent folders, analytics, legacy groups ----

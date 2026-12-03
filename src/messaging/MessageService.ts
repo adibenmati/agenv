@@ -54,8 +54,11 @@ export interface MessageServiceOptions {
   submitDelayMs?: number;
   /** Poll interval of the delivery loop; 0 = no timer (tests call pump()). */
   tickMs?: number;
-  /** Name of a Claude account by id ("" for none or an unknown one); without it every peer shows the default account. */
-  accountName?: (id: string | null) => string;
+  /**
+   * Claude account id → name, read once per peers() call (each lookup in the account store decrypts it). Without it,
+   * or for an id that is not in it, a peer shows the default account.
+   */
+  accountNames?: () => Map<string, string>;
 }
 
 /** CLIs that read a typed line as a prompt; anything else (a bare shell, ssh, python) would run the text as a command. */
@@ -116,10 +119,12 @@ export class MessageService {
   // ---- reading ----
 
   peers(): Peer[] {
-    return this.all().map((s) => ({
+    const sessions = this.all();
+    const names = sessions.some((s) => s.claudeAccountId) && this.o.accountNames ? this.o.accountNames() : null;
+    return sessions.map((s) => ({
       id: s.id, name: s.name, tool: s.detectedTool || "terminal", live: !!(s.live && s.pty),
       state: this.isQuiet(s.id) ? "idle" : "busy",
-      account: (s.claudeAccountId && this.o.accountName?.(s.claudeAccountId)) || "",
+      account: (s.claudeAccountId && names?.get(s.claudeAccountId)) || "",
     }));
   }
 

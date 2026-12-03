@@ -148,7 +148,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
   const analyzer = new OutputAnalyzer(bus, isRealDir);
   const messages: MessageService = new MessageService({
     bus, sessions, onChange: () => gateway.broadcastEvent("messages-updated"),
-    accountName: (id) => (id && accounts.get(id)?.name) || "",
+    accountNames: () => new Map(accounts.list().map((a) => [a.id, a.name])),
   });
   const claudeRunner = new TrackedRunner(new ClaudeRunner());
   const agents = new AgentService({
@@ -212,7 +212,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
   });
 
   const deps: AppDeps = {
-    config, auth, sessions, batch: new SessionBatch({ sessions }), transfer: new SessionTransfer({ sessions, groups, archive }), agents, automation, messages, groups, layout, stateStore, history, archive, favorites, gateway, linker, accounts, accountSignIn,
+    config, auth, sessions, batch: new SessionBatch({ sessions }), transfer: new SessionTransfer({ sessions, groups, archive, accounts }), agents, automation, messages, groups, layout, stateStore, history, archive, favorites, gateway, linker, accounts, accountSignIn,
     usage: new UsageService(scanner),
     sessionIndex: new SessionIndex(scanner, { projects: claude.projects, indexFile: claude.indexFile }),
     claudeMd: new ClaudeMdService({ projects: claude.projects, scanner }),

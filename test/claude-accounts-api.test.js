@@ -120,6 +120,49 @@ describe("sessions on a Claude account", () => {
     for (const s of [again.body, onDefault.body, other.body]) await del(`/api/sessions/${s.id}`);
   }, { timeout: 30000 });
 
+  it("quick-launch (Launch Claude) takes an account; an unknown one is refused; left out it follows the conversation", async () => {
+    const out = path.join(home, "quick.txt");
+    const r = await post("/api/quick-launch", { name: "Claude", command: envCommand(out), claudeAccount: BETA });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.claudeAccountId, BETA);
+    assert.equal(await readOut(out, "the quick-launch env file"), T2);
+    assert.ok(!JSON.stringify(r.body).includes(T2), "no token in the response");
+    for (const bad of ["nope", 42, {}]) assert.equal((await post("/api/quick-launch", { command: "echo", claudeAccount: bad })).status, 400, "bad account " + JSON.stringify(bad));
+    const plain = await post("/api/quick-launch", { name: "Python", command: "echo hi" });
+    assert.equal(plain.body.claudeAccountId, null, "no account: the user's own login");
+    const explicit = await post("/api/quick-launch", { command: "echo hi", claudeAccount: null });
+    assert.equal(explicit.body.claudeAccountId, null);
+    for (const s of [r.body, plain.body, explicit.body]) await del(`/api/sessions/${s.id}`);
+  }, { timeout: 30000 });
+
+  it("importing a sessions file keeps the account of sessions and closed entries when it exists here", async () => {
+    const file = {
+      format: "agenv-sessions", version: 1, exportedAt: new Date().toISOString(), groups: [],
+      sessions: [
+        { name: "imp-acme", cwd: home, group: "", claudeAccountId: ACME, launchCommand: "a" },
+        { name: "imp-gone", cwd: home, group: "", claudeAccountId: "gone0000", launchCommand: "b" },
+        { name: "imp-none", cwd: home, group: "", launchCommand: "c" },
+      ],
+      archive: [
+        { name: "arch-beta", cwd: home, closed: 1111, claudeSessionId: null, claudeAccountId: BETA },
+        { name: "arch-gone", cwd: home, closed: 2222, claudeSessionId: null, claudeAccountId: "gone0000" },
+      ],
+    };
+    const r = await post("/api/sessions/import", file);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.sessions, 3);
+    const list = (await get("/api/sessions")).body;
+    const acct = (n) => list.find((s) => s.name === n).claudeAccountId;
+    assert.equal(acct("imp-acme"), ACME, "an account that exists here is kept");
+    assert.equal(acct("imp-gone"), null, "an account unknown here: the user's own login");
+    assert.equal(acct("imp-none"), null);
+    const arch = (await get("/api/archive")).body;
+    assert.equal(arch.find((a) => a.name === "arch-beta").claudeAccountId, BETA);
+    assert.equal(arch.find((a) => a.name === "arch-gone").claudeAccountId || null, null);
+    for (const s of list.filter((x) => x.name.startsWith("imp-"))) await del(`/api/sessions/${s.id}`);
+    for (const closed of [1111, 2222]) await post("/api/archive/remove", { closed });
+  }, { timeout: 30000 });
+
   it("the token is never in GET /api/sessions, the state file or the archive", async () => {
     const list = await get("/api/sessions");
     assert.ok(JSON.stringify(list.body).includes(ACME));
