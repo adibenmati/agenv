@@ -20,6 +20,9 @@ import { AgentRunExecutor } from "./automation/RunExecutor";
 import { RunStore } from "./automation/RunStore";
 import type { Run } from "./automation/RunStore";
 import { MessageService } from "./messaging/MessageService";
+import { AccountSignIn } from "./claude/AccountSignIn";
+import { ClaudeAccounts } from "./claude/ClaudeAccounts";
+import type { ClaudeAccountsData } from "./claude/ClaudeAccounts";
 import { ClaudeLinker } from "./claude/ClaudeLinker";
 import { ClaudeMdService } from "./claude/ClaudeMdService";
 import { claudePaths } from "./claude/paths";
@@ -109,6 +112,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
     file<Routine[]>(".agenv-routines.enc", () => []), createRealDirChecker(), (id) => agentStore.get(id) !== undefined);
   const runStore = new RunStore({ store: file<Run[]>(".agenv-runs.enc", () => []), logDir: path.join(homedir, ".agenv-runs") });
   const automationSettings = new AutomationSettings(file<Partial<AutomationSettingsData>>(".agenv-automation.enc", () => ({})));
+  const accounts = new ClaudeAccounts({ store: file<ClaudeAccountsData>(".agenv-claude-accounts.enc", () => ({ accounts: [], conversations: {} })) });
   const scrollbackStore = new ScrollbackStore(path.join(homedir, ".agenv-scrollback"), crypto);
   const savedState = stateFile.load();
 
@@ -124,10 +128,16 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
       AGENV_URL: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`,
       AGENV_SESSION_ID: String(s.id),
       AGENV_SESSION_TOKEN: messages.tokenFor(s.id),
+      // The session's Claude account, read at every spawn: an account removed since adds nothing (the user's own login).
+      ...accounts.envFor(s.claudeAccountId),
+      // Last, so it wins: a sign-in's throwaway CLAUDE_CONFIG_DIR and its emptied token/key.
+      ...(s.extraEnv || {}),
     }),
+    // A new session that continues a conversation starts on the account that conversation ran on.
+    accountFor: (c) => accounts.forCommand(c.runCommand),
   });
   const stateStore = new StateStore(stateFile, () => ({
-    sessions: sessions.all().map((s) => s.toPersisted()),
+    sessions: sessions.all().filter((s) => !s.ephemeral).map((s) => s.toPersisted()),
     workspaceLayout: layout.get(),
     sessionGroups: groups.defs,
   }));
@@ -136,7 +146,10 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
     defs: savedState && Array.isArray(savedState.sessionGroups) ? savedState.sessionGroups : [],
   });
   const analyzer = new OutputAnalyzer(bus, isRealDir);
-  const messages: MessageService = new MessageService({ bus, sessions, onChange: () => gateway.broadcastEvent("messages-updated") });
+  const messages: MessageService = new MessageService({
+    bus, sessions, onChange: () => gateway.broadcastEvent("messages-updated"),
+    accountNames: () => new Map(accounts.list().map((a) => [a.id, a.name])),
+  });
   const claudeRunner = new TrackedRunner(new ClaudeRunner());
   const agents = new AgentService({
     store: agentStore, runner: claudeRunner, forker: new ConversationForker({ runner: claudeRunner }), sessions, isDir: isRealDir, projectsDir: claude.projects,
@@ -173,7 +186,24 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
 
   // ---- reactions between parts ----
   bus.on("changed", () => stateStore.save());
-  bus.on("deleted", () => gateway.broadcastEvent("archive-updated"));
+  // Remember which account each conversation runs on, so a later session that continues it starts there too.
+  // "changed" is frequent; only a new (conversation, account) pair for a session reaches the encrypted store.
+  const remembered = new Map<number, string>();
+  bus.on("changed", (s) => {
+    if (sessions.get(s.id) !== s) { remembered.delete(s.id); return; }   // closed
+    if (!s.claudeSessionId || s.ephemeral) return;
+    const key = `${s.claudeSessionId} ${s.claudeAccountId ?? ""}`;
+    if (remembered.get(s.id) === key) return;
+    remembered.set(s.id, key);
+    accounts.remember(s.claudeSessionId, s.claudeAccountId);
+  });
+  bus.on("deleted", (s) => {
+    remembered.delete(s.id);
+    if (!s.ephemeral) gateway.broadcastEvent("archive-updated");
+  });
+  const accountSignIn = new AccountSignIn({
+    sessions, bus, accounts, onChange: () => gateway.broadcastEvent("claude-accounts-updated"),
+  });
   linker.start();
 
   const pages = new PageBuilder({
@@ -182,7 +212,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
   });
 
   const deps: AppDeps = {
-    config, auth, sessions, batch: new SessionBatch({ sessions }), transfer: new SessionTransfer({ sessions, groups, archive }), agents, automation, messages, groups, layout, stateStore, history, archive, favorites, gateway, linker,
+    config, auth, sessions, batch: new SessionBatch({ sessions }), transfer: new SessionTransfer({ sessions, groups, archive, accounts }), agents, automation, messages, groups, layout, stateStore, history, archive, favorites, gateway, linker, accounts, accountSignIn,
     usage: new UsageService(scanner),
     sessionIndex: new SessionIndex(scanner, { projects: claude.projects, indexFile: claude.indexFile }),
     claudeMd: new ClaudeMdService({ projects: claude.projects, scanner }),
@@ -205,6 +235,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
       const automationStopped = automation.dispose().catch(() => {});
       agents.cancelAll();
       linker.stop();
+      accountSignIn.dispose();
       gateway.dispose();
       auth.dispose();
       analyzer.dispose();

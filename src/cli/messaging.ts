@@ -7,7 +7,7 @@ const HELP = `
     agenv send <name> <message...>       Send a message to another session (its name or id)
 `;
 
-interface Peer { id: number; name: string; tool: string; state: string; live: boolean }
+interface Peer { id: number; name: string; tool: string; state: string; live: boolean; account?: string }
 
 async function call(method: string, path: string, body?: unknown): Promise<{ status: number; data: any }> {
   const url = process.env.AGENV_URL;
@@ -38,7 +38,8 @@ export async function runMessagingCommand(command: string | undefined, args: str
       const peers = (data as Peer[]).filter((p) => String(p.id) !== self);
       if (peers.length === 0) { console.log("No other sessions are open."); return 0; }
       for (const p of peers) {
-        console.log(`${String(p.id).padEnd(4)} ${(p.name || "(unnamed)").padEnd(24)} ${p.tool.padEnd(10)} ${p.live ? p.state : "closed"}`);
+        const account = p.account ? `  (account: ${p.account})` : "";
+        console.log(`${String(p.id).padEnd(4)} ${(p.name || "(unnamed)").padEnd(24)} ${p.tool.padEnd(10)} ${p.live ? p.state : "closed"}${account}`);
       }
       return 0;
     }

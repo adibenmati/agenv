@@ -120,6 +120,34 @@ describe("MessageService", () => {
     assert.equal(r.svc.messages()[199].text, "m204");
     assert.ok(r.changes.length > 0);
   });
+
+  it("peers carry the account name of each session", () => {
+    let reads = 0;
+    const r = rig({ accountNames: () => { reads++; return new Map([["acme", "Acme"]]); } });
+    r.add(1, "a").s.claudeAccountId = "acme";
+    r.add(2, "b").s.claudeAccountId = null;
+    r.add(3, "c").s.claudeAccountId = "gone";   // an account removed since: shown as the default account
+    r.add(4, "d").s.claudeAccountId = "acme";
+    assert.deepEqual(r.svc.peers().map((p) => [p.id, p.account]), [[1, "Acme"], [2, ""], [3, ""], [4, "Acme"]]);
+    assert.equal(reads, 1, "the account names are read once per peers() call, not once per peer");
+    const plain = rig(); plain.add(1, "x").s.claudeAccountId = "acme";
+    assert.equal(plain.svc.peers()[0].account, "", "without accountNames every peer is on the default account");
+    let none = 0;
+    const noAccounts = rig({ accountNames: () => { none++; return new Map(); } }); noAccounts.add(1, "x");
+    noAccounts.svc.peers();
+    assert.equal(none, 0, "no session on an account: the account store is not read at all");
+  });
+
+  it("a sign-in tab (ephemeral) is no peer and cannot be messaged, by name, id or broadcast", () => {
+    const r = rig(); r.add(1, "a"); const sign = r.add(2, "Sign in: beta"); sign.s.ephemeral = true;
+    assert.deepEqual(r.svc.peers().map((p) => p.id), [1]);
+    reject(() => r.svc.send(1, "Sign in: beta", "hi"), 404, /No session named/);
+    reject(() => r.svc.send(1, "#2", "hi"), 404, /No session named/);
+    reject(() => r.svc.send(2, "a", "hi"), 404, /Sending session not found/);
+    assert.deepEqual(r.svc.sendMany(1, "hi all").map((x) => x.id), []);
+    assert.deepEqual(r.svc.broadcast("/status").map((x) => x.id), [1]);
+    assert.deepEqual(sign.written, []);
+  });
 });
 
 describe("tool detection for agent CLIs", () => {

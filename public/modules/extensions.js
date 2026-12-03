@@ -1,6 +1,7 @@
 // extensions.js — Dedicated panel renderers for Cost Monitor and ngrok
 
 import { api, esc, getToken } from "./util.js";
+import * as accounts from "./accounts.js";
 
 let costRefreshTimer = null;
 let costFilter = "all"; // "all", "month", "cycle", "custom"
@@ -25,6 +26,7 @@ const PROVIDERS = {
 let costPlan = localStorage.getItem("tl-cost-plan") || "api";
 let costProvider = localStorage.getItem("tl-cost-provider") || "auto";
 let detectedProvider = null; // set from server response
+let costAccount = "";  // "" all, "default" the user's own login, or a Claude account id
 
 // ---------------------------------------------------------------------------
 // Cost Monitor Panel
@@ -33,6 +35,12 @@ let detectedProvider = null; // set from server response
 export function initCostPanel() {
   renderCostPanel();
   startCostPolling();
+}
+
+/** The Claude accounts changed: redraw the panel's account choice (shown only when there are accounts). */
+export function refreshCostAccounts() {
+  if (costAccount && costAccount !== "default" && !accounts.list().some((a) => a.id === costAccount)) costAccount = "";
+  if (document.getElementById("cost-panel")) renderCostPanel();
 }
 
 export function destroyCostPanel() {
@@ -96,6 +104,19 @@ function renderCostPanel() {
   html += '</select>';
   html += '</div>';
 
+  // Claude account (only once there are accounts)
+  const accts = accounts.list();
+  if (accts.length) {
+    html += '<div class="cost-filter" style="border-bottom:1px solid var(--border);gap:6px" title="Best effort: a conversation counts for the account of the agenv tab it ran in; conversations agenv never saw count as Default">';
+    html += '<span style="font-size:9px;color:var(--text3)">Account:</span>';
+    html += '<select class="cost-date-input" id="cost-account-select" style="width:auto;flex:1">';
+    html += `<option value=""${costAccount === "" ? " selected" : ""}>All accounts</option>`;
+    html += `<option value="default"${costAccount === "default" ? " selected" : ""}>Default (your Claude login)</option>`;
+    for (const a of accts) html += `<option value="${esc(a.id)}"${costAccount === a.id ? " selected" : ""}>${esc(a.name)}</option>`;
+    html += '</select>';
+    html += '</div>';
+  }
+
   // Billing cycle setting
   html += '<div class="cost-filter" style="border-bottom:1px solid var(--border)">';
   html += '<span style="font-size:9px;color:var(--text3)">Cycle starts day:</span>';
@@ -140,6 +161,14 @@ function renderCostPanel() {
     planSelect.addEventListener("change", () => {
       costPlan = planSelect.value;
       localStorage.setItem("tl-cost-plan", costPlan);
+      refreshCostData();
+    });
+  }
+
+  const acctSelect = document.getElementById("cost-account-select");
+  if (acctSelect) {
+    acctSelect.addEventListener("change", () => {
+      costAccount = acctSelect.value;
       refreshCostData();
     });
   }
@@ -232,6 +261,7 @@ async function refreshCostData() {
   if (costProvider && costProvider !== "auto") {
     params.push("provider=" + costProvider);
   }
+  if (costAccount) params.push("account=" + encodeURIComponent(costAccount));
   if (params.length > 0) url += "?" + params.join("&");
 
   try {

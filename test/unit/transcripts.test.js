@@ -113,6 +113,16 @@ describe("UsageService", () => {
     fs.writeFileSync(file("p/a.jsonl"), asst(T0, "m3", "claude-sonnet-4", { input_tokens: 7, output_tokens: 0 }));
     assert.equal((await svc.query({})).totals.input, 7);
   });
+  it("keeps only the conversations the filter accepts; the id is the transcript name without .jsonl", async () => {
+    const { scanner } = setup({ "p/conv-a.jsonl": asst(T0, "m1", "claude-sonnet-4", { input_tokens: 1, output_tokens: 0 }),
+      "q/conv-b.jsonl": asst(T0, "m2", "claude-sonnet-4", { input_tokens: 10, output_tokens: 0 }) });
+    const svc = new UsageService(scanner, 0), asked = [];
+    const r = await svc.query({ conversation: (id) => { asked.push(id); return id === "conv-b"; } });
+    assert.equal(r.totals.input, 10); assert.deepEqual(r.sessions.map((s) => s.file), ["conv-b.jsonl"]);
+    assert.deepEqual([...new Set(asked)].sort(), ["conv-a", "conv-b"]);
+    assert.equal((await svc.query({})).totals.input, 11, "no filter → everything, as before");
+    assert.equal((await svc.query({ conversation: (id) => id === "conv-a" })).totals.input, 1, "a changed filter is not remembered");
+  });
   it("forgets a transcript that was deleted", async () => {
     const { scanner, file } = setup({ "p/a.jsonl": asst(T0, "m1", "claude-sonnet-4", { input_tokens: 100, output_tokens: 0 }), "p/b.jsonl": asst(T0, "m2", "claude-sonnet-4", { input_tokens: 1, output_tokens: 0 }) });
     const svc = new UsageService(scanner, 0); assert.equal((await svc.query({})).totals.input, 101);

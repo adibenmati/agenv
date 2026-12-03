@@ -121,6 +121,12 @@ const SKIPPED = {
   "POST /api/ngrok/start": "needs the ngrok binary and network",
   "POST /api/ngrok/stop": "needs a running tunnel",
   "POST /api/ai/ask": "spawns the user's agent CLI",
+  // Claude accounts are newer than the golden master's baseline: nothing to compare against.
+  "GET /api/claude-accounts": "no baseline; covered by test/claude-accounts-api.test.js",
+  "POST /api/claude-accounts": "no baseline; covered by test/claude-accounts-api.test.js",
+  "PUT /api/claude-accounts/:id": "no baseline; covered by test/claude-accounts-api.test.js",
+  "DELETE /api/claude-accounts/:id": "no baseline; covered by test/claude-accounts-api.test.js",
+  "POST /api/claude-accounts/sign-in": "runs `claude setup-token`; covered by test/claude-accounts-api.test.js",
 };
 
 module.exports = { calls, SKIPPED };

@@ -28,6 +28,8 @@ export interface Peer {
   /** "busy" while the terminal printed something a moment ago; a message waits for "idle". */
   state: "idle" | "busy";
   live: boolean;
+  /** Name of the Claude account the session runs on; "" for the user's own login (or an account removed since). */
+  account: string;
 }
 
 export interface BroadcastResult {
@@ -52,6 +54,11 @@ export interface MessageServiceOptions {
   submitDelayMs?: number;
   /** Poll interval of the delivery loop; 0 = no timer (tests call pump()). */
   tickMs?: number;
+  /**
+   * Claude account id → name, read once per peers() call (each lookup in the account store decrypts it). Without it,
+   * or for an id that is not in it, a peer shows the default account.
+   */
+  accountNames?: () => Map<string, string>;
 }
 
 /** CLIs that read a typed line as a prompt; anything else (a bare shell, ssh, python) would run the text as a command. */
@@ -112,9 +119,12 @@ export class MessageService {
   // ---- reading ----
 
   peers(): Peer[] {
-    return this.o.sessions.all().map((s) => ({
+    const sessions = this.all();
+    const names = sessions.some((s) => s.claudeAccountId) && this.o.accountNames ? this.o.accountNames() : null;
+    return sessions.map((s) => ({
       id: s.id, name: s.name, tool: s.detectedTool || "terminal", live: !!(s.live && s.pty),
       state: this.isQuiet(s.id) ? "idle" : "busy",
+      account: (s.claudeAccountId && names?.get(s.claudeAccountId)) || "",
     }));
   }
 
@@ -128,7 +138,7 @@ export class MessageService {
     if (body.length > MAX_TEXT) throw new HttpError(400, "Message is too long (max " + MAX_TEXT + " characters)");
     const target = this.resolve(ref);
     if (fromId === target.id) throw new HttpError(400, "A session cannot message itself");
-    const sender = fromId === null ? null : this.o.sessions.get(fromId);
+    const sender = fromId === null ? null : this.get(fromId);
     if (fromId !== null && !sender) throw new HttpError(404, "Sending session not found");
     const label = displayName(target);
     if (!target.live || !target.pty) throw new HttpError(409, `"${label}" is closed (it has no running terminal)`);
@@ -172,7 +182,7 @@ export class MessageService {
   sendMany(fromId: number | null, text: string, opts: { group?: string } = {}): BroadcastResult[] {
     const group = typeof opts.group === "string" ? opts.group : undefined;
     const results: BroadcastResult[] = [];
-    for (const s of this.o.sessions.all()) {
+    for (const s of this.all()) {
       if (s.id === fromId) continue;
       if (group !== undefined && !(s.group === group || s.group.startsWith(group + "/"))) continue;
       try {
@@ -196,7 +206,7 @@ export class MessageService {
     if (text.length > MAX_TEXT) throw new HttpError(400, "Command is too long (max " + MAX_TEXT + " characters)");
     const group = typeof opts.group === "string" ? opts.group : undefined;
     const results: BroadcastResult[] = [];
-    for (const s of this.o.sessions.all()) {
+    for (const s of this.all()) {
       if (group !== undefined && !(s.group === group || s.group.startsWith(group + "/"))) continue;
       const name = displayName(s);
       const skip = (reason: string): void => { results.push({ id: s.id, name, status: "skipped", reason }); };
@@ -231,6 +241,14 @@ export class MessageService {
   }
 
   // ---- internals ----
+
+  /** Sessions that take part in messaging: a sign-in tab (ephemeral) is neither a peer nor a target. */
+  private all(): Session[] { return this.o.sessions.all().filter((s) => !s.ephemeral); }
+
+  private get(id: number): Session | undefined {
+    const s = this.o.sessions.get(id);
+    return s && !s.ephemeral ? s : undefined;
+  }
 
   /** An agent CLI runs here: known from its command, from Claude's own link, or from the banner it printed. */
   private isAgent(s: Session): boolean {
@@ -281,11 +299,11 @@ export class MessageService {
     if (!r) throw new HttpError(400, "Say who the message is for");
     const num = /^#?(\d+)$/.exec(r);
     if (num) {
-      const byId = this.o.sessions.get(parseInt(num[1], 10));
+      const byId = this.get(parseInt(num[1], 10));
       if (byId) return byId;
     }
     const lower = r.toLowerCase();
-    const named = this.o.sessions.all().filter((s) => s.name && s.name.toLowerCase() === lower);
+    const named = this.all().filter((s) => s.name && s.name.toLowerCase() === lower);
     if (named.length === 1) return named[0];
     if (named.length > 1) throw new HttpError(409, `More than one session is named "${r}"; use its id (${named.map((s) => s.id).join(", ")})`);
     throw new HttpError(404, `No session named "${r}"`);

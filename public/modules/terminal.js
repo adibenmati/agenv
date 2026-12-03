@@ -22,6 +22,8 @@ async function loadHistory() {
 
 function addToHistory(cmd, sessionId) {
   if (!cmd || cmd.length < 2) return;
+  // A Claude sign-in tab: what is typed there (the sign-in code) is not kept.
+  if (_noHistory && _noHistory(sessionId)) return;
   // Avoid duplicates at the end
   if (_commandHistory.length > 0 && _commandHistory[_commandHistory.length - 1] === cmd) return;
   _commandHistory.push(cmd);
@@ -59,6 +61,7 @@ let _onStatus = null;         // (sessionId, status) => {}
 let _onCommand = null;        // (paneId, command) => {}
 let _onCompose = null;        // (paneId) => {}  open/close the writing box
 let _toolOf = null;           // (sessionId) => detected tool, e.g. "claude"
+let _noHistory = null;        // (sessionId) => true when what is typed there must not reach the history
 
 export function setCallbacks(cbs) {
   _onPaneData = cbs.onData || null;
@@ -72,6 +75,7 @@ export function setCallbacks(cbs) {
   _onCommand = cbs.onCommand || null;
   _toolOf = cbs.toolOf || null;
   _onCompose = cbs.onCompose || null;
+  _noHistory = cbs.noHistory || null;
 }
 
 // Programs that already put right-to-left text in visual order themselves. Claude Code writes Hebrew reversed for

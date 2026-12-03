@@ -4,6 +4,7 @@
 
 import { uid, tIcon, fname, esc, api } from "./util.js";
 import { groupColorOfSession } from "./sessions.js";
+import * as accounts from "./accounts.js";
 import { makeLeaf, allLeaves, firstLeaf, leafCount, renderTree, splitNode, closeNode, initDividerResize, findNeighborPane, findLeafByPane, insertBeside, nearestSide } from "./layout.js";
 import { createTerminal, destroyTerminal, focusTerminal, fitTerminal, fitAllTerminals, detachTerminal, reattachTerminal, getTerminal } from "./terminal.js";
 
@@ -60,7 +61,8 @@ export function init(els) {
 // ---------------------------------------------------------------------------
 
 function serializeLayout() {
-  return workspaces.map(ws => {
+  // A Claude sign-in tab is temporary: its session never outlives agenv, so it is not part of the saved layout.
+  return workspaces.filter(ws => !(ws.rootNode && allLeaves(ws.rootNode).some(l => isSignInSession(l.sessionId)))).map(ws => {
     if (ws.type === "editor") {
       return { type: "editor", name: ws.name, filePath: ws.filePath, isActive: ws.id === activeWsId };
     }
@@ -98,11 +100,13 @@ function scheduleSaveLayout() {
 }
 
 /**
- * Restore workspace layout from server-provided data.
+ * Restore workspace layout from server-provided data. With `sessionExists`, panes of sessions that are gone are left
+ * out (a split with one pane left becomes that pane; a tab with none is dropped) instead of giving up on the layout.
  * Returns true if layout was restored, false if nothing to restore.
  */
-export async function restoreLayout(layout) {
+export async function restoreLayout(layout, sessionExists) {
   if (!layout || !Array.isArray(layout) || layout.length === 0) return false;
+  if (sessionExists) layout = layout.map(ws => (ws && ws.rootNode ? { ...ws, rootNode: pruneSavedNode(ws.rootNode, sessionExists) } : ws));
 
   let activeIndex = 0;
   for (let i = 0; i < layout.length; i++) {
@@ -146,6 +150,16 @@ export async function restoreLayout(layout) {
   renderTabBar();
   switchWorkspace(workspaces[activeIndex].id);
   return true;
+}
+
+/** A saved layout node without the panes whose session is gone; null when none is left. */
+function pruneSavedNode(node, sessionExists) {
+  if (!node) return null;
+  if (node.type === "leaf") return sessionExists(node.sessionId) ? node : null;
+  const children = (node.children || []).map(c => pruneSavedNode(c, sessionExists)).filter(Boolean);
+  if (children.length === 0) return null;
+  if (children.length === 1) return children[0];
+  return { ...node, children, ratio: children.length === (node.children || []).length ? node.ratio : undefined };
 }
 
 function collectSessionIds(node) {
@@ -243,14 +257,20 @@ export function getSessionMeta(id) {
 // Workspace CRUD
 // ---------------------------------------------------------------------------
 
+/**
+ * Open a tab for `sessionId`, or for a new session when it is null. For a new one, `meta.cwd` is its folder and
+ * `meta.claudeAccount` the Claude account to run on (an id; null or absent: the user's own login).
+ */
 export async function createWorkspace(name, sessionId, meta) {
   if (sessionId == null) {
     let resp;
+    const body = { cwd: meta?.cwd };
+    if (meta && meta.claudeAccount) body.claudeAccount = meta.claudeAccount;
     try {
       resp = await fetch(api("/api/sessions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: meta?.cwd }),
+        body: JSON.stringify(body),
       });
     } catch (e) {
       showError("Network error: " + e.message);
@@ -263,7 +283,7 @@ export async function createWorkspace(name, sessionId, meta) {
     }
     const data = await resp.json();
     sessionId = data.id;
-    setSessionMeta(sessionId, { name: data.name || "", cwd: data.cwd || "", tool: data.tool || "terminal", status: data.status || "idle", group: data.group || "" });
+    setSessionMeta(sessionId, { name: data.name || "", cwd: data.cwd || "", tool: data.tool || "terminal", status: data.status || "idle", group: data.group || "", claudeAccountId: data.claudeAccountId || null });
   }
 
   const paneId = uid("pane");
@@ -351,6 +371,7 @@ export async function closeWorkspace(wsId) {
     for (const leaf of allLeaves(ws.rootNode)) {
       destroyTerminal(leaf.paneId);
     }
+    if (_onTabClosed) _onTabClosed(allLeaves(ws.rootNode).map((l) => l.sessionId));
   }
 
   workspaces.splice(idx, 1);
@@ -368,18 +389,38 @@ export async function closeWorkspace(wsId) {
 // Split / close panes
 // ---------------------------------------------------------------------------
 
-export async function splitActivePane(direction) {
+let splitting = false;
+
+/**
+ * Split the active pane with a new terminal. A pane on a Claude account gives the new terminal the same account;
+ * otherwise the user picks one (no question when there are no accounts), unless `opts.claudeAccount` says which.
+ */
+export async function splitActivePane(direction, opts) {
+  if (splitting) return;
   const ws = getActiveWorkspace();
   if (!ws || !activePaneId) return;
   if (leafCount(ws.rootNode) >= MAX_PANES) { showError(`A tab holds up to ${MAX_PANES} panes. Open the session in a new tab instead.`); return; }
 
-  const currentMeta = getSessionMeta(getTerminal(activePaneId)?.sessionId);
+  const fromPane = activePaneId;
+  const currentMeta = getSessionMeta(getTerminal(fromPane)?.sessionId);
+  if (currentMeta.ephemeral) { showError(SIGN_IN_ALONE); return; }
+  splitting = true;
+  let account;
+  try {
+    // An account removed since: the new pane is on the user's own login (the server would refuse the old id).
+    account = currentMeta.claudeAccountId ? await accounts.existing(currentMeta.claudeAccountId)
+      : (opts && opts.claudeAccount !== undefined ? opts.claudeAccount : await accounts.pick());
+  } finally { splitting = false; }
+  if (account === undefined) return;   // the picker was closed
+  if (getActiveWorkspace() !== ws || !findLeafByPane(ws.rootNode, fromPane)) return;
   let resp;
   try {
+    const body = { cwd: currentMeta?.cwd };
+    if (account) body.claudeAccount = account;
     resp = await fetch(api("/api/sessions"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: currentMeta?.cwd }),
+      body: JSON.stringify(body),
     });
   } catch (e) {
     showError("Network error: " + e.message);
@@ -392,10 +433,10 @@ export async function splitActivePane(direction) {
   }
   const data = await resp.json();
   const newSessionId = data.id;
-  setSessionMeta(newSessionId, { name: data.name || "", cwd: data.cwd || "", tool: data.tool || "terminal", status: data.status || "idle" });
+  setSessionMeta(newSessionId, { name: data.name || "", cwd: data.cwd || "", tool: data.tool || "terminal", status: data.status || "idle", claudeAccountId: data.claudeAccountId || null });
 
   const newPaneId = uid("pane");
-  const newLeaf = splitNode(ws.rootNode, activePaneId, direction, newPaneId, newSessionId, (newRoot) => {
+  const newLeaf = splitNode(ws.rootNode, fromPane, direction, newPaneId, newSessionId, (newRoot) => {
     ws.rootNode = newRoot;
   });
 
@@ -496,6 +537,7 @@ export function dropSession(sessionId, targetPaneId, side) {
   if (!ws || !ws.rootNode) return false;
   const target = findLeafByPane(ws.rootNode, targetPaneId);
   if (!target || target.sessionId === sessionId) return false;
+  if (isSignInSession(sessionId) || isSignInSession(target.sessionId)) { showError(SIGN_IN_ALONE); return false; }
   const from = locateSession(sessionId);
   if ((!from || from.ws !== ws) && leafCount(ws.rootNode) >= MAX_PANES) {
     showError(`A tab holds up to ${MAX_PANES} panes. Close one first, or drop the session on the tab bar to give it its own tab.`);
@@ -515,6 +557,7 @@ export function dropWorkspace(wsId, targetPaneId, side) {
   const src = workspaces.find((w) => w.id === wsId);
   if (!ws || !ws.rootNode || !src || !src.rootNode || src === ws) return false;
   if (!findLeafByPane(ws.rootNode, targetPaneId)) return false;
+  if ([...allLeaves(ws.rootNode), ...allLeaves(src.rootNode)].some((l) => isSignInSession(l.sessionId))) { showError(SIGN_IN_ALONE); return false; }
   if (leafCount(ws.rootNode) + leafCount(src.rootNode) > MAX_PANES) {
     showError(`A tab holds up to ${MAX_PANES} panes; together these would have ${leafCount(ws.rootNode) + leafCount(src.rootNode)}.`);
     return false;
@@ -613,6 +656,10 @@ function flashPane(paneId) {
   restartAnimation(workspaceAreaEl.querySelector(`.pane-leaf[data-pane-id="${paneId}"]`), "pane-flash");
 }
 
+/** A Claude account sign-in tab (a temporary session): it never shares a screen with other sessions. */
+function isSignInSession(sessionId) { return !!getSessionMeta(sessionId).ephemeral; }
+const SIGN_IN_ALONE = "A Claude sign-in tab stays on its own; it closes by itself once the account is added.";
+
 // What a drag carries: a session ("text/agenv-session", JSON with at least { id }) or a whole tab ("text/agenv-tab").
 const T_SESSION = "text/agenv-session";
 const T_TAB = "text/agenv-tab";
@@ -699,7 +746,7 @@ function initPaneDrag() {
     if (!header) return;
     const ws = getActiveWorkspace();
     const leaf = ws && ws.rootNode ? findLeafByPane(ws.rootNode, header.dataset.paneId) : null;
-    if (!leaf) { e.preventDefault(); return; }
+    if (!leaf || isSignInSession(leaf.sessionId)) { e.preventDefault(); return; }
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData(T_SESSION, sessionDragData(leaf.sessionId));
     e.dataTransfer.setData("text/plain", String(leaf.sessionId));
@@ -732,7 +779,7 @@ function initTabDrag() {
     dragWsId = ws.id;
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData(T_TAB, ws.id);
-    if (ws.rootNode && leafCount(ws.rootNode) === 1) e.dataTransfer.setData(T_SESSION, sessionDragData(ws.rootNode.sessionId));
+    if (ws.rootNode && leafCount(ws.rootNode) === 1 && !isSignInSession(ws.rootNode.sessionId)) e.dataTransfer.setData(T_SESSION, sessionDragData(ws.rootNode.sessionId));
     e.dataTransfer.setData("text/plain", ws.name || "");
     tab.classList.add("dragging");
   });
@@ -767,6 +814,9 @@ function initTabDrag() {
 }
 
 let _onBeforeOpen = null;
+let _onTabClosed = null;
+/** Called with the session ids of a terminal tab the user closed (the app ends an abandoned Claude sign-in). */
+export function onTabClosed(fn) { _onTabClosed = fn; }
 /** Called before a drop opens a session (the app uses it to leave the dashboard). */
 export function onBeforeOpen(fn) { _onBeforeOpen = fn; }
 
@@ -930,6 +980,8 @@ function renderTabBar() {
       lbl.className = "tab-label";
       lbl.textContent = ws.name || "Terminal";
       tab.appendChild(lbl);
+      const acct = meta.claudeAccountId ? accounts.badge(meta.claudeAccountId) : "";
+      if (acct) tab.insertAdjacentHTML("beforeend", acct);
 
       // Double-click to rename
       lbl.addEventListener("dblclick", (e) => {
@@ -1027,6 +1079,7 @@ function updatePaneHeader(paneId, headerEl, sessionId) {
   headerEl.style.borderLeft = `2px solid ${color}`;
 
   let html = `<span class="ph-icon">${esc(tIcon(meta.tool || "terminal"))}</span><span class="ph-name">${esc(name)}</span>`;
+  if (meta.claudeAccountId) html += accounts.badge(meta.claudeAccountId);
   if (cwd) html += `<span class="ph-cwd">${esc(cwd)}</span>`;
 
   // Analytics in header
@@ -1178,7 +1231,7 @@ export async function duplicateWorkspace(wsId) {
   if (!ws) return;
   const sid = firstLeaf(ws.rootNode)?.sessionId;
   const meta = sid != null ? getSessionMeta(sid) : {};
-  await createWorkspace(ws.name + " (copy)", null, { cwd: meta.cwd });
+  await createWorkspace(ws.name + " (copy)", null, { cwd: meta.cwd, claudeAccount: await accounts.existing(meta.claudeAccountId) });
 }
 
 // ---------------------------------------------------------------------------

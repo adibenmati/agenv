@@ -2,6 +2,7 @@
 // Sessions send with `agenv send <name> <text>`; this panel only shows the log and sends as "you".
 
 import { api, esc, ago } from "./util.js";
+import { badgeNamed } from "./accounts.js";
 
 let panelEl = null;
 let _toast = null;
@@ -44,7 +45,7 @@ async function refresh() {
     let sess;
     [log, peers, sess] = await Promise.all([request("/api/messages"), request("/api/messages/peers"), request("/api/sessions")]);
     const all = new Set();
-    for (const s of sess) if (s.group) { const parts = s.group.split("/"); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join("/")); }
+    for (const s of sess) if (s.group && !s.ephemeral) { const parts = s.group.split("/"); for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join("/")); }
     groups = [...all].sort();
   } catch (e) {
     log = []; peers = []; groups = [];
@@ -116,7 +117,7 @@ function render(error) {
   const agOnlyEl = panelEl.querySelector(".ms-agents-only");
   const agOnly = agOnlyEl ? agOnlyEl.checked : true;
   const options = peers.filter((p) => p.live).map((p) =>
-    `<label class="ms-peer"><input type="checkbox" class="ms-pick" value="${esc(String(p.id))}"${ticked.has(String(p.id)) ? " checked" : ""} /> <span>${esc(p.name || "session " + p.id)}</span> <em>${esc(p.tool)}, ${esc(p.state)}</em></label>`).join("");
+    `<label class="ms-peer"><input type="checkbox" class="ms-pick" value="${esc(String(p.id))}"${ticked.has(String(p.id)) ? " checked" : ""} /> <span>${esc(p.name || "session " + p.id)}</span>${p.account ? " " + badgeNamed(p.account) : ""} <em>${esc(p.tool)}, ${esc(p.state)}</em></label>`).join("");
   const groupOptions = ["<option value=\"__all__all\">All sessions</option>"].concat(groups.map((g) =>
     `<option value="${esc(g)}"${g === tgtVal ? " selected" : ""}>Group: ${esc(g)}</option>`)).join("");
   const rows = log.slice().reverse().slice(0, 100).map((m) => `

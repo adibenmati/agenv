@@ -9,6 +9,7 @@ const RUNTIME_MARKER = "/*__RUNTIME_DATA__*/";
 interface PageSession {
   id: number; name?: string; cwd: string; detectedTool?: string; lastCommand?: string; launchCommand?: string;
   created?: number; lastActivity: number; status?: string; group?: string; note?: string; analytics?: unknown; claudeSessionId?: string | null;
+  claudeAccountId?: string | null; ephemeral?: boolean;
 }
 
 export interface PageBuilderOptions {
@@ -55,6 +56,7 @@ export class PageBuilder {
       created: s.created, lastActivity: s.lastActivity, status: s.status || "idle",
       group: s.group || "", note: s.note || "", analytics: s.analytics || {},
       claudeSessionId: s.claudeSessionId || null,
+      claudeAccountId: s.claudeAccountId || null, ephemeral: !!s.ephemeral,
     }));
     const archive = [...this.o.archive()].reverse().slice(0, 30);
 

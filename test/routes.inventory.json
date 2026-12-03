@@ -282,5 +282,25 @@
  {
   "method": "GET",
   "path": "/"
+ },
+ {
+  "method": "GET",
+  "path": "/api/claude-accounts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/claude-accounts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/claude-accounts/:id"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/claude-accounts/:id"
+ },
+ {
+  "method": "POST",
+  "path": "/api/claude-accounts/sign-in"
  }
 ]

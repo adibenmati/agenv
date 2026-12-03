@@ -129,7 +129,8 @@ export class UsageService {
     return this.inflight;
   }
 
-  async query(o: { from?: string; to?: string; provider?: string }): Promise<UsageResult> {
+  /** `conversation`: keeps only transcripts it accepts, given the conversation id (the file name without `.jsonl`). */
+  async query(o: { from?: string; to?: string; provider?: string; conversation?: (conversationId: string) => boolean }): Promise<UsageResult> {
     try { await this.refresh(); } catch {}
 
     const providerOverride = o.provider || ""; // "anthropic", "bedrock", "vertex", or "" (auto)
@@ -155,6 +156,7 @@ export class UsageService {
     };
 
     for (const [filePath, rec] of this.files) {
+      if (o.conversation && !o.conversation(path.basename(filePath, ".jsonl"))) continue;
       for (const t of rec.stamps) if (inRange(t)) seen(t);
 
       const sessionInfo = { file: path.basename(filePath), messages: 0, cost: 0 };

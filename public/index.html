@@ -868,6 +868,31 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 .ctx-sc{font-size:10px;color:var(--text3);margin-left:24px}
 .ctx-item:hover .ctx-sc{color:rgba(255,255,255,.6)}
 .ctx-sep{height:1px;background:var(--border);margin:4px 8px}
+
+/* ===== CLAUDE ACCOUNTS (badge, new-terminal picker, Settings list) ===== */
+.acct-badge{display:inline-block;flex-shrink:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;font-size:9px;font-weight:700;line-height:14px;padding:0 6px;border-radius:7px;background:var(--ac,#6e7681);color:#fff;letter-spacing:.2px}
+.acct-badge.removed{background:var(--bg4);color:var(--text3);font-style:italic}
+.tab .acct-badge{margin-left:2px}
+.pane-header .acct-badge{margin-left:6px}
+.acct-pick{position:fixed;z-index:720;min-width:220px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:4px 0;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:11px;font-family:var(--font);user-select:none}
+.acct-pick-title{padding:4px 12px 6px;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:var(--text3)}
+.acct-pick-item{display:flex;align-items:center;padding:6px 12px;cursor:pointer;color:var(--text)}
+.acct-pick-item.selected{background:var(--bg4)}
+.acct-pick-item .acct-badge{font-size:10px;line-height:16px;max-width:none}
+#claude-accounts-settings{font-size:11px}
+.acct-intro,.acct-empty{color:var(--text3);font-size:10px;line-height:1.5;padding:2px 0 8px}
+.acct-row{padding:8px 0;border-bottom:1px solid var(--border)}
+.acct-row-main{display:flex;align-items:center;gap:8px}
+.acct-hint{font-family:var(--font);color:var(--text2);font-size:10px}
+.acct-use{margin-left:auto;color:var(--text3);font-size:10px}
+.acct-row-actions{display:flex;gap:6px;margin-top:6px}
+.acct-btn{background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:var(--text);font-family:var(--font);font-size:10px;padding:3px 8px;cursor:pointer}
+.acct-btn:hover{border-color:var(--accent)}
+.acct-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.acct-btn.danger:hover{border-color:var(--red);color:var(--red)}
+.acct-add{display:flex;gap:6px;padding-top:10px}
+.sp-account-select{background:var(--bg3);border:1px solid var(--border);border-radius:3px;color:var(--text);font-family:var(--font);font-size:10px;padding:1px 4px;max-width:130px}
+.sp-account-note{font-size:9px;color:var(--text3);margin-left:6px}
 .ctx-item.has-sub{position:relative}
 .ctx-arrow{font-size:8px;color:var(--text3);margin-left:24px}
 .ctx-item.has-sub:hover .ctx-arrow{color:rgba(255,255,255,.7)}
@@ -1428,6 +1453,10 @@ textarea.ask-msg{resize:vertical;font-family:var(--font)}
         <span class="setting-label">Skip permissions (--dangerously-skip-permissions)</span>
         <label class="toggle"><input type="checkbox" id="agent-skip-perms-toggle"><span class="slider"></span></label>
       </div>
+    </div>
+    <div class="settings-group">
+      <h3>Claude accounts</h3>
+      <div id="claude-accounts-settings"></div>
     </div>
     <div class="settings-group">
       <h3>System</h3>

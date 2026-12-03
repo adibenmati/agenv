@@ -4,6 +4,7 @@
 
 import { api, esc, ago, short, fname, askText, askSessionsMessage, askModelEffort } from "./util.js";
 import { renderActivityLine, showSessionInfo } from "./sessioninfo.js";
+import * as accounts from "./accounts.js";
 
 let panelEl = null;
 let _onOpenSession = null;    // (sessionId, meta, opts?) => {}
@@ -15,6 +16,7 @@ let _getAgentCommand = null;  // () => string
 let _getResumeArgs = null;    // () => string[]  extra flags for `claude --resume` (model, permissions)
 let _onToast = null;          // (message, type) => {}
 let _onColorsChanged = null;  // () => {}  a session's inherited folder colour changed
+let _onAccountChanged = null; // (sessionId, accountId|null) => {}  its Claude account was changed in the details
 let lastColorSig = "";
 let _isSessionOpen = null;    // (sessionId) => boolean
 let _showContextMenu = null;  // (x, y, items) => {}
@@ -102,6 +104,7 @@ export function init(opts) {
   _getResumeArgs = opts.getResumeArgs || (() => []);
   _onToast = opts.showToast || null;
   _onColorsChanged = opts.onColorsChanged || null;
+  _onAccountChanged = opts.onAccountChanged || null;
   _isSessionOpen = opts.isSessionOpen || (() => false);
   _showContextMenu = opts.showContextMenu || null;
   _onResumeClosed = opts.onResumeClosed || null;
@@ -120,6 +123,7 @@ export function init(opts) {
   });
   panelEl.addEventListener("dblclick", handleDblClick);
   panelEl.addEventListener("input", handleInput);
+  panelEl.addEventListener("change", handleChange);
   panelEl.addEventListener("contextmenu", handleContextMenu);
   panelEl.addEventListener("dragstart", handleDragStart);
   panelEl.addEventListener("dragover", handleDragOver);
@@ -138,7 +142,8 @@ export async function refresh() {
       fetch(api("/api/sessions")), fetch(api("/api/session-groups")), fetch(api("/api/archive")),
     ]);
     if (!resp.ok) return;
-    sessions = await resp.json();
+    // A Claude account sign-in runs in a temporary session of its own: not one of the user's sessions.
+    sessions = (await resp.json()).filter((s) => !s.ephemeral);
     if (gResp.ok) groupDefs = await gResp.json();
     if (aResp.ok) closedSessions = (await aResp.json()).slice().reverse();
     if (!_migrated) { _migrated = true; await migrateLocalGroups(); }
@@ -460,6 +465,7 @@ function renderSessionCard(s, groupColor) {
   h += renderActivityLine(s);
   h += `<div class="sp-meta">`;
   if (toolClass) h += `<span class="sp-badge ${esc(toolClass)}">${esc(s.tool)}</span>`;
+  if (s.claudeAccountId) h += accounts.badge(s.claudeAccountId);
   if (s.model || s.effort) h += `<span class="sp-badge sp-model" title="Model and effort used when agenv starts this session's Claude">${esc([s.model, s.effort].filter(Boolean).join(" \u00b7 "))}</span>`;
   h += `<span class="sp-status-label ${state}" title="${state === "asleep" ? "Shell starts when you open this tab" : ""}">${esc(state)}</span>`;
   if (a.estimatedCost > 0) h += `<span class="sp-cost">${fmtCost(a.estimatedCost)}</span>`;
@@ -507,6 +513,17 @@ function renderSessionDetail(s) {
   }
   if (s.claudeSessionId) {
     h += `<div class="sp-detail-row" title="Continue Agent resumes this conversation; renaming the session renames it in Claude Code too"><span class="sp-dl">Claude</span><span class="sp-dv sp-cmd">${esc(s.claudeSessionId)}</span></div>`;
+  }
+
+  // Claude account: only once there are accounts (or the session still names one)
+  const accts = accounts.list();
+  if (accts.length || s.claudeAccountId) {
+    const opts = [`<option value="">Default (your Claude login)</option>`].concat(accts.map((x) =>
+      `<option value="${esc(x.id)}"${x.id === s.claudeAccountId ? " selected" : ""}>${esc(x.name)}</option>`));
+    if (s.claudeAccountId && !accts.some((x) => x.id === s.claudeAccountId)) opts.push(`<option value="${esc(s.claudeAccountId)}" selected>removed account</option>`);
+    h += `<div class="sp-detail-row" title="The Claude subscription its Claude Code runs on"><span class="sp-dl">Account</span>`;
+    h += `<select class="sp-account-select" data-sid="${s.id}">${opts.join("")}</select>`;
+    h += `<span class="sp-account-note">takes effect on Restart</span></div>`;
   }
 
   // Note (editable)
@@ -666,6 +683,27 @@ async function askRenameSession(sid) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name: newName.trim() }),
   }).then(() => refresh()).catch(() => {});
+}
+
+/** The account select in a session's details: saved now, used from the session's next Restart. */
+async function handleChange(e) {
+  const sel = e.target.closest && e.target.closest(".sp-account-select");
+  if (!sel) return;
+  const sid = parseInt(sel.dataset.sid, 10);
+  const value = sel.value || null;
+  try {
+    const resp = await fetch(api("/api/sessions/" + sid), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ claudeAccount: value }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      if (_onToast) _onToast(err.error || "Could not change the account", "error");
+    } else {
+      if (_onAccountChanged) _onAccountChanged(sid, value);
+      if (_onToast) _onToast(`${sessions.find((x) => x.id === sid)?.name || "Session " + sid} runs on ${value ? accounts.nameOf(value) : "your own Claude login"} from its next Restart`, "info");
+    }
+  } catch {}
+  await refresh();
 }
 
 function handleInput(e) {

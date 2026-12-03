@@ -34,6 +34,8 @@ export interface PersistedSession {
   /** Model alias / effort level this session's Claude runs with; absent or "" = Claude's default. */
   model?: string;
   effort?: string;
+  /** The Claude account (see ClaudeAccounts) this session's shell runs on; absent or null = the user's own login. */
+  claudeAccountId?: string | null;
 }
 
 export interface PersistedState {
@@ -56,6 +58,8 @@ export interface ArchiveEntry {
   closed: number;
   model?: string;
   effort?: string;
+  /** The Claude account it ran on (the id only, never the token). */
+  claudeAccountId?: string | null;
 }
 
 export interface Favorite {

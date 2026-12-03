@@ -18,6 +18,7 @@ import { routinesPanel } from "./modules/routines.js";
 import { messagesPanel } from "./modules/messages.js";
 import * as claudeMd from "./modules/claudemd.js";
 import * as promptLib from "./modules/prompts.js";
+import * as claudeAccounts from "./modules/accounts.js";
 
 // ---------------------------------------------------------------------------
 // Runtime data
@@ -206,16 +207,18 @@ sidebar.init({
   },
   getDefaultAgent() { return buildAgentCommand(); },
   async onLaunchAgent(dir, command) {
-    showTerminals();
     // If command was the raw agent name, build the full command with settings
     const fullCmd = command.includes("--") ? command : buildAgentCommand({ agent: command });
     const toolName = fullCmd.split(/\s/)[0];
     const name = toolName.charAt(0).toUpperCase() + toolName.slice(1);
+    const account = await pickForTool(toolName);
+    if (account === undefined) return;
+    showTerminals();
     try {
       const resp = await fetch(api("/api/quick-launch"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command: fullCmd, name, cwd: dir }),
+        body: JSON.stringify(withAccount({ command: fullCmd, name, cwd: dir }, account)),
       });
       if (!resp.ok) return;
       const data = await resp.json();
@@ -302,6 +305,11 @@ sessionsPanel.init({
     return a;
   },
   onColorsChanged() { tabs.refreshTabColors(); },
+  onAccountChanged(sid, accountId) {
+    tabs.setSessionMeta(sid, { claudeAccountId: accountId });
+    tabs.refreshTabColors();
+    tabs.updateStatusIndicators();
+  },
   onMakeAgentFromSession(sid, cwd) { openAgentDialog({ sessionId: sid, cwd }); },
   onForkConversation(id, cwd) { agentsPanel.forkConversation(id, cwd); },
   onMakeAgentFromConversation(id, cwd) { openAgentDialog({ sourceConversationId: id, cwd }); },
@@ -321,16 +329,24 @@ sessionsPanel.init({
     }
   },
   async onCreateSession(opts) {
+    const account = await claudeAccounts.pick();
+    if (account === undefined) return;
     showTerminals();
     const body = {};
     if (opts && opts.group) body.group = opts.group;
+    if (account) body.claudeAccount = account;
     try {
       const resp = await fetch(api("/api/sessions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!resp.ok) { tabs.createWorkspace("Terminal"); return; }
+      if (!resp.ok) {
+        // A terminal on the chosen account could not be made: say so, never fall back to one on another login.
+        if (account) { const err = await resp.json().catch(() => null); notif.showToast(null, (err && err.error) || "Could not create the terminal", "error"); return; }
+        tabs.createWorkspace("Terminal");
+        return;
+      }
       const data = await resp.json();
       if (opts && opts.group) {
         // Assign group to the new session
@@ -343,7 +359,8 @@ sessionsPanel.init({
       tabs.setSessionMeta(data.id, data);
       await tabs.createWorkspace(data.name || "Terminal", data.id);
       sessionsPanel.refresh();
-    } catch {
+    } catch (e) {
+      if (account) { notif.showToast(null, "Could not create the terminal: " + e.message, "error"); return; }
       tabs.createWorkspace("Terminal");
     }
   },
@@ -374,11 +391,14 @@ sessionsPanel.init({
       }
       command = buildAgentCommand({ continue: true, resumeId: entry.claudeSessionId || null, model: entry.model, effort: entry.effort });
     }
+    // Back on the account it ran on; one that was removed since is left out (the session then runs on the user's own
+    // login, and a toast says so below).
+    const account = await claudeAccounts.existing(entry.claudeAccountId);
     try {
       const resp = await fetch(api("/api/sessions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, name: entry.name || "", group: entry.group || "", command }),
+        body: JSON.stringify(withAccount({ cwd, name: entry.name || "", group: entry.group || "", command }, account)),
       });
       if (!resp.ok) { notif.showToast(null, "Could not reopen session", "error"); return; }
       const data = await resp.json();
@@ -393,6 +413,7 @@ sessionsPanel.init({
       tabs.setSessionMeta(data.id, data);
       tabs.createWorkspace(entry.name || data.name || "Session " + data.id, data.id, data);
       sessionsPanel.refresh();
+      claudeAccounts.warnIfRemoved(entry.name || data.name, entry.claudeAccountId, data.claudeAccountId);
     } catch {}
   },
 });
@@ -420,14 +441,14 @@ claudeSearch.init({
         tabs.setSessionMeta(data.id, { ...data, tool: toolName });
         await tabs.createWorkspace(name + " \u2014 " + (cwd || "").replace(/\\/g, "/").split("/").pop(), data.id);
         activatePanel("files");
+        claudeAccounts.warnIfRemoved("This conversation", data.claudeAccountId);
       }
     } catch (e) {
       notif.showToast(null, "Failed to resume: " + e.message, "error");
     }
   },
   async onOpenInTerminal(cwd) {
-    showTerminals();
-    await createSessionInDir(cwd);
+    await createSessionInDir(cwd);   // it shows the terminals once the account is picked
   },
   onForkConversation(id, cwd) { agentsPanel.forkConversation(id, cwd); },
   onMakeAgent(id, cwd) { openAgentDialog({ sourceConversationId: id, cwd }); },
@@ -447,6 +468,7 @@ async function openSessionTab(session) {
   tabs.setSessionMeta(session.id, session);
   if (!tabs.revealSession(session.id)) await tabs.createWorkspace(session.name || "Session " + session.id, session.id, session);
   sessionsPanel.refresh();
+  claudeAccounts.warnIfRemoved(session.name, session.claudeAccountId);
 }
 
 agentsPanel.init({
@@ -471,13 +493,38 @@ messagesPanel.init({
 });
 
 // ---------------------------------------------------------------------------
+// Claude accounts (other subscriptions a terminal can run on): picker, badges, Settings list
+// ---------------------------------------------------------------------------
+claudeAccounts.init({
+  showToast(message, type) { notif.showToast(null, message, type); },
+  openSessionTab,
+  // A sign-in that ended: its tab goes away without the "process exited" notice.
+  closeSessionTabs(sid) { tabs.closeWorkspacesWithSession(sid); if (!tabs.getWorkspaces().length) showDashboard(); },
+  onChange() {
+    tabs.refreshTabColors();
+    tabs.updateStatusIndicators();
+    sessionsPanel.refresh();
+    extensions.refreshCostAccounts();
+    messagesPanel.handleEvent("messages-updated");
+  },
+});
+claudeAccounts.renderSettings($("claude-accounts-settings"));
+// Closing a sign-in tab abandons that sign-in: its temporary session would be left running out of sight.
+tabs.onTabClosed((sids) => {
+  for (const sid of sids) {
+    if (!tabs.getSessionMeta(sid).ephemeral) continue;
+    claudeAccounts.forgetSignIn(sid);
+    fetch(api("/api/sessions/" + sid), { method: "DELETE" }).catch(() => {});
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Initialize CLAUDE.md Manager (cross-project CLAUDE.md editor)
 // ---------------------------------------------------------------------------
 claudeMd.init({
   panel: $("claudemd-panel"),
   onOpenInTerminal(cwd) {
-    showTerminals();
-    createSessionInDir(cwd);
+    createSessionInDir(cwd);   // it shows the terminals once the account is picked
   },
   onSendToTerminal(text) {
     const paneId = tabs.getActivePaneId();
@@ -508,9 +555,11 @@ mobile.init({
   onLaunchAgent(cmd, name) {
     launchAgentWindow(cmd, name.charAt(0).toUpperCase() + name.slice(1));
   },
-  onNewTab() {
+  async onNewTab() {
+    const account = await claudeAccounts.pick();
+    if (account === undefined) return;
     showTerminals();
-    tabs.createWorkspace("Terminal");
+    tabs.createWorkspace("Terminal", null, { claudeAccount: account });
   },
   onCopy() {
     const paneId = tabs.getActivePaneId();
@@ -613,6 +662,7 @@ registerCommand(/^\s*(pushd|popd)(\s|$)/i, (paneId, _cmd) => {
 setCallbacks({
   onCommand: onCommandIntercepted,
   toolOf: (sid) => tabs.getSessionMeta(sid).tool,
+  noHistory: (sid) => !!tabs.getSessionMeta(sid).ephemeral,
   onCompose: (paneId) => compose.toggleCompose(paneId),
   onCwd(paneId, cwd) {
     const sid = getTerminal(paneId)?.sessionId;
@@ -631,6 +681,13 @@ setCallbacks({
     if (settings.cmdNotifs) notif.onPaneOutput(paneId, data, isActive);
   },
   onExit(paneId, code) {
+    const sid = getTerminal(paneId)?.sessionId;
+    if (sid != null && tabs.getSessionMeta(sid).ephemeral) {
+      // A Claude sign-in tab ends when the server has read the token (or the sign-in was given up): close it quietly.
+      if (claudeAccounts.isSignIn(sid)) claudeAccounts.checkSignIns();
+      else { tabs.closeWorkspacesWithSession(sid); if (!tabs.getWorkspaces().length) showDashboard(); }
+      return;
+    }
     const isActive = paneId === tabs.getActivePaneId();
     notif.onPaneExit(paneId, code, isActive);
   },
@@ -646,7 +703,7 @@ setCallbacks({
       statusBar.className = "disconnected";
     }
   },
-  onEvent(name) { routinesPanel.handleEvent(name); messagesPanel.handleEvent(name); },
+  onEvent(name) { routinesPanel.handleEvent(name); messagesPanel.handleEvent(name); claudeAccounts.handleEvent(name); },
   onStatus(sessionId, status) {
     tabs.setSessionMeta(sessionId, { status });
     tabs.updateStatusIndicators();
@@ -880,8 +937,8 @@ function renderDashboard() {
   h += '<div class="act-btn" data-action="new-split"><div class="act-icon folder">&#9646;&#9646;</div><div class="act-text"><div class="act-title">Split View</div><div class="act-sub">Side by side</div></div></div>';
   h += '</div></div>';
 
-  // Active sessions
-  const sessions = RT.sessions || [];
+  // Active sessions (a Claude sign-in tab is not one)
+  const sessions = (RT.sessions || []).filter((s) => !s.ephemeral);
   const filtered = dashSearchQuery
     ? sessions.filter(s => {
         const q = dashSearchQuery.toLowerCase();
@@ -901,6 +958,7 @@ function renderDashboard() {
       h += `<div class="ses-path">${esc(short(s.cwd))}</div>`;
       h += '<div class="ses-meta">';
       if (s.tool && s.tool !== "terminal") h += `<span class="ses-badge ${esc(s.tool)}">${esc(s.tool)}</span>`;
+      if (s.claudeAccountId) h += claudeAccounts.badge(s.claudeAccountId);
       h += `<span class="ses-status-label ${s.status || 'idle'}">${esc(s.status || "idle")}</span>`;
       const a = s.analytics || {};
       if (a.estimatedCost > 0) h += `<span class="ses-cost">${formatCost(a.estimatedCost)}</span>`;
@@ -949,6 +1007,9 @@ function renderDashboard() {
 // auto-opened and bottom terminal available via Ctrl+`
 
 async function launchAgentWindow(toolCommand, toolName) {
+  // Claude asks which account to run on (no question when there are none); closing the picker launches nothing.
+  const account = await pickForTool(toolCommand);
+  if (account === undefined) return;
   showTerminals();
 
   // Build full command with model/flags settings for Claude
@@ -960,7 +1021,7 @@ async function launchAgentWindow(toolCommand, toolName) {
     const resp = await fetch(api("/api/quick-launch"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: fullCmd, name: toolName }),
+      body: JSON.stringify(withAccount({ command: fullCmd, name: toolName }, account)),
     });
     if (!resp.ok) { showDashboard(); return; }
     data = await resp.json();
@@ -979,6 +1040,17 @@ async function launchAgentWindow(toolCommand, toolName) {
   activatePanel("files");
 }
 
+/** The Claude account for a new terminal running `tool`: asked for Claude only (null: the user's own login; undefined: cancelled). */
+async function pickForTool(tool) {
+  return tool === "claude" ? claudeAccounts.pick() : null;
+}
+
+/** A create/quick-launch body with `claudeAccount` added when one was chosen (left out otherwise, as before accounts). */
+function withAccount(body, account) {
+  if (account) body.claudeAccount = account;
+  return body;
+}
+
 // Quick-launch helper for non-agent tools
 async function quickLaunch(command, name) {
   try {
@@ -994,12 +1066,16 @@ async function quickLaunch(command, name) {
 
 // Create a new session in a specific directory (used from folder context menu)
 async function createSessionInDir(dir) {
+  const account = await claudeAccounts.pick();
+  if (account === undefined) return;
   showTerminals();
   try {
+    const body = { cwd: dir, name: fname(dir) };
+    if (account) body.claudeAccount = account;
     const resp = await fetch(api("/api/sessions"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: dir, name: fname(dir) }),
+      body: JSON.stringify(body),
     });
     if (!resp.ok) return;
     const data = await resp.json();
@@ -1012,14 +1088,16 @@ async function createSessionInDir(dir) {
 
 // Launch an agent CLI in a specific directory
 async function launchAgentInDir(dir, command) {
-  showTerminals();
   const toolName = command.split(/\s/)[0];
   const name = toolName.charAt(0).toUpperCase() + toolName.slice(1);
+  const account = await pickForTool(toolName);
+  if (account === undefined) return;
+  showTerminals();
   try {
     const resp = await fetch(api("/api/quick-launch"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command, name, cwd: dir }),
+      body: JSON.stringify(withAccount({ command, name, cwd: dir }, account)),
     });
     if (!resp.ok) return;
     const data = await resp.json();
@@ -1074,9 +1152,14 @@ $("dash-inner").addEventListener("click", async (e) => {
     if (act === "agent-gemini") { await launchAgentWindow("gemini", "Gemini"); return; }
 
     // Quick launch
+    let account = null;
+    if (act === "new-terminal" || act === "new-split") {
+      account = await claudeAccounts.pick();
+      if (account === undefined) return;
+    }
     showTerminals();
     if (act === "new-terminal") {
-      const ws = await tabs.createWorkspace("Terminal");
+      const ws = await tabs.createWorkspace("Terminal", null, { claudeAccount: account });
       if (!ws) showDashboard();
     } else if (act === "new-python") {
       const data = await quickLaunch("python", "Python");
@@ -1091,8 +1174,8 @@ $("dash-inner").addEventListener("click", async (e) => {
         await tabs.createWorkspace("Node.js", data.id);
       } else { showDashboard(); }
     } else if (act === "new-split") {
-      const ws = await tabs.createWorkspace("Terminal");
-      if (ws) setTimeout(() => tabs.splitActivePane("h"), 300);
+      const ws = await tabs.createWorkspace("Terminal", null, { claudeAccount: account });
+      if (ws) setTimeout(() => tabs.splitActivePane("h", { claudeAccount: account }), 300);
       else showDashboard();
     }
     return;
@@ -1113,8 +1196,10 @@ $("dash-inner").addEventListener("click", async (e) => {
 
   const folderEl = e.target.closest("[data-folder]");
   if (folderEl) {
+    const account = await claudeAccounts.pick();
+    if (account === undefined) return;
     showTerminals();
-    await tabs.createWorkspace(fname(folderEl.dataset.folder), null, { cwd: folderEl.dataset.folder });
+    await tabs.createWorkspace(fname(folderEl.dataset.folder), null, { cwd: folderEl.dataset.folder, claudeAccount: account });
   }
 });
 
@@ -1122,9 +1207,16 @@ $("dash-inner").addEventListener("click", async (e) => {
 // Top bar buttons
 // ---------------------------------------------------------------------------
 homeBtn.addEventListener("click", showDashboard);
+let addingTab = false;
 addTabBtn.addEventListener("click", async () => {
-  showTerminals();
-  await tabs.createWorkspace("Terminal");
+  if (addingTab) return;
+  addingTab = true;
+  try {
+    const account = await claudeAccounts.pick(addTabBtn);
+    if (account === undefined) return;
+    showTerminals();
+    await tabs.createWorkspace("Terminal", null, { claudeAccount: account });
+  } finally { addingTab = false; }
 });
 splitHBtn.addEventListener("click", () => tabs.splitActivePane("h"));
 splitVBtn.addEventListener("click", () => tabs.splitActivePane("v"));
@@ -1133,7 +1225,11 @@ splitVBtn.addEventListener("click", () => tabs.splitActivePane("v"));
 // Help & Settings overlays
 // ---------------------------------------------------------------------------
 function toggleHelp() { helpOverlay.classList.toggle("visible"); }
-function toggleSettings() { settingsOverlay.classList.toggle("visible"); }
+function toggleSettings() {
+  settingsOverlay.classList.toggle("visible");
+  // How many tabs use each Claude account changes with every new tab: fresh numbers when Settings opens.
+  if (settingsOverlay.classList.contains("visible")) claudeAccounts.refresh();
+}
 
 $("help-close").addEventListener("click", toggleHelp);
 helpOverlay.addEventListener("click", (e) => { if (e.target === helpOverlay) toggleHelp(); });
@@ -1535,7 +1631,7 @@ ctxmenu.init();
 function tabGroupItems(wsId) {
   const ws = tabs.getWorkspaces().find((w) => w.id === wsId);
   if (!ws || ws.type === "editor" || !ws.rootNode) return [];
-  const ids = [...new Set(allLeaves(ws.rootNode).map((l) => l.sessionId).filter((id) => id != null))];
+  const ids = [...new Set(allLeaves(ws.rootNode).map((l) => l.sessionId).filter((id) => id != null && !tabs.getSessionMeta(id).ephemeral))];
   return ids.length ? [{ separator: true }, sessionsPanel.moveToGroupItem(ids)] : [];
 }
 
@@ -1616,8 +1712,7 @@ workspaceArea.addEventListener("contextmenu", (e) => {
     { separator: true },
     { label: "Clear Terminal", action: "clear", handler() { term.clear(); }},
     { separator: true },
-    sessionsPanel.moveToGroupItem([entry.sessionId]),
-    { separator: true },
+    ...(tabs.getSessionMeta(entry.sessionId).ephemeral ? [] : [sessionsPanel.moveToGroupItem([entry.sessionId]), { separator: true }]),
     { label: "Continue Agent", action: "continue-agent", async handler() {
       const cmd = await continueAgentCommand(entry.sessionId);
       if (cmd && entry.ws && entry.ws.readyState === 1) {
@@ -2056,7 +2151,7 @@ function fileToBase64(file) {
 // ---------------------------------------------------------------------------
 if (RT.sessions && RT.sessions.length) {
   for (const s of RT.sessions) {
-    tabs.setSessionMeta(s.id, { name: s.name, cwd: s.cwd, tool: s.tool, status: s.status, group: s.group, note: s.note, analytics: s.analytics });
+    tabs.setSessionMeta(s.id, { name: s.name, cwd: s.cwd, tool: s.tool, status: s.status, group: s.group, note: s.note, analytics: s.analytics, claudeAccountId: s.claudeAccountId || null, ephemeral: !!s.ephemeral });
   }
 }
 
@@ -2064,27 +2159,15 @@ if (RT.sessions && RT.sessions.length) {
 (async () => {
   const layout = RT.workspaceLayout;
   if (layout && Array.isArray(layout) && layout.length > 0) {
-    // Validate that the sessions referenced in the layout still exist
+    // Panes of sessions that are gone (closed meanwhile, or a sign-in tab from before a restart) are left out; the
+    // rest of the layout still comes back.
     const activeSids = new Set((RT.sessions || []).map(s => s.id));
-    const layoutValid = layout.every(ws => {
-      if (!ws.rootNode) return false;
-      const sids = collectNodeSessionIds(ws.rootNode);
-      return sids.length > 0 && sids.every(sid => activeSids.has(sid));
-    });
-    if (layoutValid) {
-      showTerminals();
-      const restored = await tabs.restoreLayout(layout);
-      if (restored) return;
-    }
+    showTerminals();
+    const restored = await tabs.restoreLayout(layout, (sid) => activeSids.has(sid));
+    if (restored) return;
   }
   showDashboard();
 })();
-
-function collectNodeSessionIds(node) {
-  if (!node) return [];
-  if (node.type === "leaf") return [node.sessionId];
-  return (node.children || []).flatMap(c => collectNodeSessionIds(c));
-}
 
 // The ✎ button on a pane header opens that pane's writing box.
 document.addEventListener("click", (e) => {
