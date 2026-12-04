@@ -25,21 +25,26 @@ export interface ClaudeAccountsOptions {
   now?: () => number;
 }
 
-/** Between these two lines `claude setup-token` prints the token (wrapped to the terminal width). */
-const TOKEN_START = "Your OAuth token (valid for 1 year):";
-const TOKEN_END = "Store this token securely";
+/**
+ * Between these two lines `claude setup-token` prints the token (wrapped to the terminal width). Claude Code lays words
+ * out with cursor moves rather than spaces and draws boxes, so the screen is compared with every space, line break and
+ * box-drawing character removed.
+ */
+const squash = (text: string): string => text.replace(/[\s─-╿|]+/g, "");
+const TOKEN_START = squash("Your OAuth token (valid for 1 year):");
+const TOKEN_END = squash("Store this token securely");
 /** A setup-token is about 108 characters; anything much longer read off a screen is not one token. */
 const MAX_TOKEN_LEN = 200;
 
 /** Reads the token from a `claude setup-token` screen, or null until it is printed in full. */
 export function parseSetupToken(screen: string): string | null {
-  const plain = String(screen || "").replace(STRIP_ANSI, "");
+  const plain = squash(String(screen || "").replace(STRIP_ANSI, ""));
   // A TUI redraws: the output can hold half a frame before the whole one. Pair each end marker with the last start
   // marker before it.
   for (let end = plain.indexOf(TOKEN_END); end >= 0; end = plain.indexOf(TOKEN_END, end + 1)) {
     const start = plain.lastIndexOf(TOKEN_START, end);
     if (start < 0) continue;
-    const token = plain.slice(start + TOKEN_START.length, end).replace(/\s+/g, "");
+    const token = plain.slice(start + TOKEN_START.length, end);
     // Two tokens drawn together (a redraw between the markers) would still match TOKEN_RE: refuse them.
     if (token.length <= MAX_TOKEN_LEN && token.indexOf("sk-ant-", 1) < 0 && TOKEN_RE.test(token)) return token;
   }
