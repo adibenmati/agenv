@@ -139,6 +139,19 @@ describe("ClaudeAccounts", () => {
     assert.ok(!TOKEN_RE.test("sk-ant-oat01-short"));
   });
 
+  it("parseSetupToken reads the real Claude Code screen: words laid out with cursor moves, the token in a box", () => {
+    // Claude Code (Ink) moves the cursor between words instead of printing spaces, and draws boxes with │ borders.
+    const sp = "\x1b[1C";
+    const words = (s) => s.split(" ").join(sp);
+    const tok = "sk-ant-oat01-" + "A".repeat(50) + "B".repeat(45);
+    const screen = "\x1b[?25l" + words("Your OAuth token (valid for 1 year):") + "\r\n\r\n" +
+      "│ " + tok.slice(0, 60) + " │\r\n│ " + tok.slice(60) + "\x1b[20C│\r\n\r\n" +
+      words("Store this token securely. You won't be able to see it again.") + "\r\n";
+    assert.equal(parseSetupToken(screen), tok);
+    // the same with column moves (CSI n G) instead of cursor-forward
+    assert.equal(parseSetupToken(screen.split(sp).join("\x1b[9G")), tok);
+  });
+
   it("parseSetupToken refuses two tokens drawn together and anything over 200 characters", () => {
     const one = "sk-ant-oat01-" + "A".repeat(95);
     const wrap = (t) => "Your OAuth token (valid for 1 year):\r\n\r\n" + t + "\r\n\r\nStore this token securely.";
