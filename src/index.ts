@@ -20,6 +20,12 @@ function main(): void {
     void runMessagingCommand(cmd, process.argv.slice(2)).then((code) => process.exit(code ?? 0));
     return;
   }
+  // mcp: a stdio MCP server for Claude Code that drives the running agenv over its HTTP API; no server of our own.
+  // Loaded only here, so the agenv server never loads the MCP SDK.
+  if (cmd === "mcp") {
+    void import("./cli/mcp").then((m) => m.runMcp()).catch((e) => { console.error("[agenv mcp]", e); process.exit(1); });
+    return;
+  }
 
   const homedir = process.env.AGENV_HOME || os.homedir();   // AGENV_HOME: tests keep the desktop app away from the real state
   const config = Config.fromArgv(process.argv.slice(2), process.env, homedir);
