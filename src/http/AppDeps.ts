@@ -14,6 +14,7 @@ import type { GitService } from "../features/GitService";
 import type { NgrokTunnel } from "../features/NgrokTunnel";
 import type { PromptLibrary } from "../features/PromptLibrary";
 import type { SearchService } from "../features/SearchService";
+import type { SttFiles } from "../features/SttFiles";
 import type { SystemStats } from "../features/SystemStats";
 import type { ArchiveStore } from "../persistence/ArchiveStore";
 import type { FavoritesStore } from "../persistence/FavoritesStore";
@@ -58,6 +59,8 @@ export interface AppDeps {
   search: SearchService;
   ai: AiService;
   prompts: PromptLibrary;
+  /** The dictation runtime and Whisper models, cached on disk (GET /api/stt/files). */
+  stt: SttFiles;
   ngrok: NgrokTunnel;
   stats: SystemStats;
   pages: PageBuilder;

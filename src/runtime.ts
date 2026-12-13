@@ -40,6 +40,7 @@ import { FileService } from "./features/FileService";
 import { GitService } from "./features/GitService";
 import { NgrokTunnel } from "./features/NgrokTunnel";
 import { PromptLibrary } from "./features/PromptLibrary";
+import { SttFiles } from "./features/SttFiles";
 import { SearchService } from "./features/SearchService";
 import { SystemStats } from "./features/SystemStats";
 import type { AppDeps } from "./http/AppDeps";
@@ -221,6 +222,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
     search: new SearchService(),
     ai: new AiService(),
     prompts: new PromptLibrary(path.join(claude.home, "agenv-prompts.json")),
+    stt: new SttFiles({ dir: path.join(homedir, ".agenv-models"), cdn: process.env.AGENV_STT_CDN, hf: process.env.AGENV_STT_HF }),
     ngrok, stats: new SystemStats(), pages, publicDir: o.publicDir,
     shutdown: o.onShutdownRequest || (() => {}),
   };

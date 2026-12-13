@@ -13,9 +13,10 @@ import { promptsRouter } from "./routes/prompts";
 import { routinesRouter } from "./routes/routines";
 import { searchRouter } from "./routes/search";
 import { sessionsRouter } from "./routes/sessions";
+import { sttRouter } from "./routes/stt";
 import { systemRouter } from "./routes/system";
 
-const CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net; connect-src 'self' ws: wss:; img-src 'self' data: blob:; worker-src 'self' blob:";
+const CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net; connect-src 'self' ws: wss:; img-src 'self' data: blob:; worker-src 'self' blob:";
 
 /** The Express application: middleware in the order it has always run, then one router per area, then the pages. */
 export function createApp(d: AppDeps): express.Express {
@@ -47,6 +48,7 @@ export function createApp(d: AppDeps): express.Express {
   app.use(messagesRouter(d));
   app.use(aiRouter(d));
   app.use(promptsRouter(d));
+  app.use(sttRouter(d));
   app.use(ngrokRouter(d));
 
   // Auth pages: /login (credentials mode) and /

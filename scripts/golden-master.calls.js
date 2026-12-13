@@ -127,6 +127,7 @@ const SKIPPED = {
   "PUT /api/claude-accounts/:id": "no baseline; covered by test/claude-accounts-api.test.js",
   "DELETE /api/claude-accounts/:id": "no baseline; covered by test/claude-accounts-api.test.js",
   "POST /api/claude-accounts/sign-in": "runs `claude setup-token`; covered by test/claude-accounts-api.test.js",
+  "GET /api/stt/files/:kind/*": "downloads from jsDelivr / Hugging Face; covered by test/stt-files-api.test.js",
 };
 
 module.exports = { calls, SKIPPED };
