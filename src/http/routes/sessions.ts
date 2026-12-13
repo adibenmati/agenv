@@ -3,9 +3,14 @@ import { HttpError } from "../../core/HttpError";
 import { GroupRegistry } from "../../sessions/GroupRegistry";
 import { parseEffort, parseModel } from "../../sessions/modelEffort";
 import { tailLines } from "../../sessions/activity";
+import { STRIP_ANSI } from "../../sessions/OutputAnalyzer";
 import { legacyGroups, readLiveCwd, recentFolders, sessionAnalytics } from "../../sessions/queries";
 import type { AppDeps } from "../AppDeps";
 import { wrap } from "../errors";
+
+/** How many lines `GET /api/sessions/:id/output` returns without `lines`, and the most it will return. */
+const OUTPUT_DEFAULT_LINES = 100;
+const OUTPUT_MAX_LINES = 2000;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
@@ -30,6 +35,33 @@ export function sessionsRouter(d: AppDeps): Router {
   r.get("/api/sessions", auth, (_req, res) => {
     res.json(d.sessions.all().map((s) => s.toListItem(d.gateway.clientCount(s.id))));
   });
+
+  // A name or id -> the session it means, by the same rules as `agenv send`. Registered before the `/:id` routes.
+  r.get("/api/sessions/resolve", auth, wrap((req, res) => {
+    const s = d.messages.resolveSession(str(req.query.who) ?? "");
+    res.json({ id: s.id, name: s.name });
+  }));
+
+  r.get("/api/sessions/:id/output", auth, wrap((req, res) => {
+    const s = sessionOr404(req.params.id);
+    // A sign-in tab prints the token it creates
+    if (s.ephemeral) throw new HttpError(403, "This session cannot be read");
+    const n = parseInt(String(req.query.lines ?? ""), 10);
+    const count = Math.min(OUTPUT_MAX_LINES, Math.max(1, Number.isFinite(n) ? n : OUTPUT_DEFAULT_LINES));
+    const lines = s.scrollback.read().toString("utf8").replace(STRIP_ANSI, "").replace(/\r/g, "").split("\n");
+    while (lines.length && lines[lines.length - 1] === "") lines.pop();
+    res.json({ id: s.id, lines: lines.slice(-count) });
+  }));
+
+  r.post("/api/sessions/:id/input", auth, wrap((req, res) => {
+    const s = sessionOr404(req.params.id);
+    const { text, enter } = req.body || {};
+    if (typeof text !== "string") throw new HttpError(400, "text must be a string");
+    if (!text && !enter) throw new HttpError(400, "Nothing to type");
+    if (s.ephemeral) throw new HttpError(403, "This session cannot be typed into");
+    d.messages.typeInput(s, text, !!enter);
+    res.json({ ok: true });
+  }));
 
   r.post("/api/sessions", auth, wrap((req, res) => {
     const b = req.body || {};

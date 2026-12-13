@@ -128,6 +128,9 @@ const SKIPPED = {
   "DELETE /api/claude-accounts/:id": "no baseline; covered by test/claude-accounts-api.test.js",
   "POST /api/claude-accounts/sign-in": "runs `claude setup-token`; covered by test/claude-accounts-api.test.js",
   "GET /api/stt/files/:kind/*": "downloads from jsDelivr / Hugging Face; covered by test/stt-files-api.test.js",
+  "GET /api/sessions/resolve": "no baseline; covered by test/session-control-api.test.js",
+  "GET /api/sessions/:id/output": "no baseline; covered by test/session-control-api.test.js",
+  "POST /api/sessions/:id/input": "types into a live shell; covered by test/session-control-api.test.js",
 };
 
 module.exports = { calls, SKIPPED };

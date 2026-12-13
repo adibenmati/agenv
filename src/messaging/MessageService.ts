@@ -2,6 +2,7 @@ import * as crypto from "crypto";
 import { HttpError } from "../core/HttpError";
 import type { TypedEmitter } from "../core/TypedEmitter";
 import type { Session } from "../sessions/Session";
+import type { IPty } from "../sessions/pty";
 import type { SessionEvents } from "../sessions/events";
 import { STRIP_ANSI } from "../sessions/OutputAnalyzer";
 import { detectToolFromOutput } from "../sessions/tools";
@@ -136,7 +137,7 @@ export class MessageService {
     const body = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
     if (!body) throw new HttpError(400, "Message is empty");
     if (body.length > MAX_TEXT) throw new HttpError(400, "Message is too long (max " + MAX_TEXT + " characters)");
-    const target = this.resolve(ref);
+    const target = this.resolveSession(ref);
     if (fromId === target.id) throw new HttpError(400, "A session cannot message itself");
     const sender = fromId === null ? null : this.get(fromId);
     if (fromId !== null && !sender) throw new HttpError(404, "Sending session not found");
@@ -215,8 +216,7 @@ export class MessageService {
       s.pty.write(text);
       this.lastOutput.set(s.id, this.now());
       const pty = s.pty;
-      const press = (): void => { try { pty.write("\r"); } catch {} };
-      if (this.submitDelayMs > 0) setTimeout(press, this.submitDelayMs).unref(); else press();
+      this.pressEnterSoon(pty);
       results.push({ id: s.id, name, status: "sent" });
     }
     return results;
@@ -275,6 +275,20 @@ export class MessageService {
     m.status = "delivered";
   }
 
+  /** Enter goes in a moment after the text: a TUI that gets both at once treats the Enter as part of a paste. */
+  private pressEnterSoon(pty: IPty | null | undefined): void {
+    const press = (): void => { try { pty?.write("\r"); } catch {} };
+    if (this.submitDelayMs > 0) setTimeout(press, this.submitDelayMs).unref(); else press();
+  }
+
+  /** Type `text` into a live session's terminal, then press Enter (after the usual delay) when asked. Used by the input route. */
+  typeInput(s: Session, text: string, enter: boolean): void {
+    if (!s.live || !s.pty) throw new HttpError(409, `"${displayName(s)}" is closed (it has no running terminal)`);
+    if (text) s.pty.write(text);
+    this.lastOutput.set(s.id, this.now());
+    if (enter) this.pressEnterSoon(s.pty);
+  }
+
   private fail(m: Message, why: string): void { m.status = "failed"; m.error = why; }
 
   private failQueued(toId: number, why: string): void {
@@ -294,7 +308,8 @@ export class MessageService {
     this.pairSends.set(key, recent);
   }
 
-  private resolve(ref: string): Session {
+  /** The session a name or id refers to (the rules `agenv send` uses): 400 empty, 404 unknown, 409 ambiguous. */
+  resolveSession(ref: string): Session {
     const r = String(ref == null ? "" : ref).trim();
     if (!r) throw new HttpError(400, "Say who the message is for");
     const num = /^#?(\d+)$/.exec(r);

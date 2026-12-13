@@ -9,6 +9,7 @@ import { printBanner } from "./banner";
 import { PID_FILE, PKG_VERSION, runCommand } from "./cli/commands";
 import { runMessagingCommand } from "./cli/messaging";
 import { Config } from "./core/Config";
+import { endpointUrl, removeEndpoint, writeEndpoint } from "./core/endpointFile";
 import { buildRuntime } from "./runtime";
 import type { IPty, PtyFactory } from "./sessions/pty";
 
@@ -110,11 +111,12 @@ function main(): void {
   });
 
   // ---- shutdown: save state on ALL exit paths ----
-  function removePidFile(): void {
+  function removeRunFiles(): void {
     // Only our own: a second agenv that failed to start must not delete the PID file of the one that is running.
     try {
       if (JSON.parse(fs.readFileSync(pidPath, "utf8")).pid === process.pid) fs.unlinkSync(pidPath);
     } catch {}
+    removeEndpoint(homedir, process.pid);
   }
 
   function gracefulShutdown(reason: string): void {
@@ -123,7 +125,7 @@ function main(): void {
     console.log(`\n[agenv] ${reason} — saving state...`);
     try { stateStore.saveNow(); } catch {}
     clearInterval(periodicSave);
-    removePidFile();
+    removeRunFiles();
     try { sessions.shutdown(); } catch {}          // saves every scrollback, then kills the shells
     void runtime.dispose().then(() => {
       console.log("[agenv] Server closed.");
@@ -149,7 +151,7 @@ function main(): void {
   if (process.platform === "win32") process.on("SIGBREAK", () => gracefulShutdown("Ctrl+Break"));
   process.on("exit", () => {
     if (!shuttingDown && !startupFailed) { try { stateStore.saveNow(); } catch {} try { sessions.saveAllScrollback(true); } catch {} }
-    removePidFile();
+    removeRunFiles();
     try { runtime.automation.releaseOwnership(); } catch {}
   });
 
@@ -175,6 +177,8 @@ function main(): void {
     } catch (e) { console.error(`[agenv] Routine scheduler failed to start: ${(e as Error).message}`); }
     // Write PID file so 'agenv stop/kill' can find us
     try { fs.writeFileSync(pidPath, JSON.stringify({ pid: process.pid, port: config.port, host: config.host, started: Date.now() })); } catch {}
+    // Where `agenv mcp` finds this server (and the token to talk to it)
+    try { writeEndpoint(homedir, { url: endpointUrl(config.host, config.port), token: config.token, pid: process.pid, version: PKG_VERSION }); } catch {}
   });
 }
 
