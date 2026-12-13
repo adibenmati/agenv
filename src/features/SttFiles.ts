@@ -107,7 +107,9 @@ export class SttFiles {
       try { res = await this.fetchFn(url); } catch (e) { throw new HttpError(502, `Download failed: ${message(e)}`); }
       if (res.status === 404) throw new HttpError(404, "Not found upstream");
       if (!res.ok || !res.body) throw new HttpError(502, `Download failed: upstream answered ${res.status}`);
-      const expected = Number(res.headers.get("content-length"));
+      // Content-Length counts the encoded bytes; fetch hands us the decoded body, so only compare an unencoded one
+      const encoding = (res.headers.get("content-encoding") || "identity").toLowerCase();
+      const expected = encoding === "identity" ? Number(res.headers.get("content-length")) : 0;
       try {
         await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(part));
       } catch (e) { throw new HttpError(502, `Download failed: ${message(e)}`); }

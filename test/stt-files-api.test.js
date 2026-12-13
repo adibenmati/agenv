@@ -4,6 +4,7 @@ const { describe, it, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
 const fs = require("fs");
+const zlib = require("zlib");
 const path = require("path");
 const { startServer, get } = require("./helpers");
 
@@ -11,7 +12,7 @@ const ALLOWED_REPO = "onnx-community/whisper-base";
 
 /** A stand-in for jsDelivr / Hugging Face: counts hits and can be told to be slow or to die mid-body. */
 function fakeUpstream() {
-  const state = { hits: 0, urls: [], delayMs: 0, breakNext: false, body: "fake-body-" + "x".repeat(2000) };
+  const state = { hits: 0, urls: [], delayMs: 0, breakNext: false, gzip: false, body: "fake-body-" + "x".repeat(2000) };
   const server = http.createServer((req, res) => {
     state.hits++;
     state.urls.push(req.url);
@@ -21,6 +22,12 @@ function fakeUpstream() {
         res.writeHead(200, { "Content-Length": String(state.body.length) });
         res.write(state.body.slice(0, 100));
         setTimeout(() => res.destroy(), 20);
+        return;
+      }
+      if (state.gzip) {
+        const zipped = zlib.gzipSync(state.body);
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Encoding": "gzip", "Content-Length": String(zipped.length) });
+        res.end(zipped);
         return;
       }
       res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(Buffer.byteLength(state.body)) });
@@ -70,7 +77,7 @@ describe("STT file cache", () => {
   }, { timeout: 30000 });
   after(async () => { await server.stop(); await fake.close(); });
   beforeEach(() => {
-    fake.state.hits = 0; fake.state.urls = []; fake.state.delayMs = 0; fake.state.breakNext = false;
+    fake.state.hits = 0; fake.state.urls = []; fake.state.delayMs = 0; fake.state.breakNext = false; fake.state.gzip = false;
     fs.rmSync(cacheDir, { recursive: true, force: true });
   });
 
@@ -122,6 +129,14 @@ describe("STT file cache", () => {
     assert.equal(fake.state.hits, 1);
   });
 
+  it("caches a gzip-encoded upstream response (Content-Length is the compressed size)", async () => {
+    fake.state.gzip = true;
+    const r = await raw(server.port, "/api/stt/files/runtime/transformers.web.min.js");
+    assert.equal(r.status, 200);
+    assert.equal(r.body, fake.state.body);
+    assert.equal(fs.readFileSync(filesUnder(cacheDir)[0], "utf8"), fake.state.body);
+  });
+
   it("failed download leaves no cache file", async () => {
     const p = "/api/stt/files/runtime/transformers.web.min.js";
     fake.state.breakNext = true;
@@ -164,7 +179,6 @@ describe("STT file cache", () => {
   });
 
   it("answers 404 when upstream does not have the file", async () => {
-    fake.state.hits = 0;
     const r404 = await fakeStatus(404);
     try {
       const s = await startServer({ env: { AGENV_STT_CDN: r404.url, AGENV_STT_HF: r404.url } });
