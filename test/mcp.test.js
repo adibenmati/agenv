@@ -192,6 +192,38 @@ describe("agenv mcp", () => {
     await api(server, "DELETE", `/api/sessions/${tgt.id}`);
   }, { timeout: 60000 });
 
+  it("from inside a session, messages go out as that session", async () => {
+    // A session that writes down its own id and messaging token, as an MCP started by Claude inside it would see them.
+    const envOut = path.join(work, "session-env.json");
+    fs.writeFileSync(path.join(work, "dump-env.js"),
+      `require("fs").writeFileSync(${JSON.stringify(envOut)}, JSON.stringify({ id: process.env.AGENV_SESSION_ID, token: process.env.AGENV_SESSION_TOKEN }));\n`);
+    const caller = (await api(server, "POST", "/api/sessions", { name: "sender", cwd: work, command: "node dump-env.js", group: "crew" })).body;
+    const env = await waitFor(() => fs.existsSync(envOut) && JSON.parse(fs.readFileSync(envOut, "utf8")), { timeout: 20000, message: "the session's environment" });
+    assert.equal(env.id, String(caller.id));
+    assert.ok(env.token);
+    const tgt = (await api(server, "POST", "/api/sessions", { name: "crew-codex", command: "codex", group: "crew" })).body;
+    await waitFor(async () => (await api(server, "GET", "/api/sessions")).body.find((s) => s.id === tgt.id && s.tool === "codex"), { message: "codex to be detected" });
+    await new Promise((r) => setTimeout(r, 3000));
+
+    const inside = await startMcp(home, { AGENV_SESSION_ID: env.id, AGENV_SESSION_TOKEN: env.token });
+    try {
+      const many = await inside.call("broadcast", { text: "crew sync", group: "crew" });
+      assert.equal(many.isError, false, many.text);
+      assert.equal(many.data.some((x) => x.id === caller.id), false, "the caller is left out: " + many.text);
+      assert.equal(many.data.find((x) => x.id === tgt.id).status, "sent", many.text);
+      await waitFor(() => fs.readFileSync(codexOut, "utf8").includes("[agenv message from sender] crew sync"),
+        { timeout: 20000, message: "the broadcast, labelled with the sender, to reach codex" });
+
+      const self = await inside.call("send_message", { session: "sender", text: "hello me" });
+      assert.equal(self.isError, true);
+      assert.match(self.text, /cannot message itself/);
+    } finally {
+      await inside.stop();
+    }
+    await api(server, "DELETE", `/api/sessions/${caller.id}`);
+    await api(server, "DELETE", `/api/sessions/${tgt.id}`);
+  }, { timeout: 60000 });
+
   it("close_session refuses the caller", async () => {
     const me = (await api(server, "POST", "/api/sessions", { name: "me-myself" })).body;
     const inside = await startMcp(home, { AGENV_SESSION_ID: String(me.id) });

@@ -1,6 +1,7 @@
 // `agenv mcp`: a stdio MCP server that lets Claude Code list, read, create, drive, message, rename and close the
 // sessions of the running agenv. It talks to agenv's HTTP API with the main token, found afresh on every tool call
-// (AGENV_URL + AGENV_TOKEN, else the endpoint file), so an agenv restart is picked up. stdout carries only the
+// (AGENV_URL + AGENV_TOKEN, else the endpoint file), so an agenv restart is picked up. Messages sent from inside a
+// session go out under that session's own token (AGENV_SESSION_TOKEN), so agenv knows who sends them. stdout carries only the
 // protocol; anything else goes to stderr.
 import * as os from "os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -30,18 +31,30 @@ function connect(): Connection {
   return { url: ep.url, token: ep.token };
 }
 
-async function call(method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<any> {
+const TIMEOUT_MS = 15000;
+
+/**
+ * One request to agenv. `asSender`: the messaging routes, which, when this MCP runs inside an agenv session, are called
+ * with that session's own token (as `agenv send` does) so agenv knows who sends: it then refuses a message to itself,
+ * leaves the sender out of a broadcast, labels the message with its name and applies its loop guard.
+ */
+async function call(method: string, path: string, body?: unknown, query: Record<string, string> = {}, asSender = false): Promise<any> {
   const c = connect();
   const u = new URL(path, c.url);
   for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
-  u.searchParams.set("token", c.token);
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const sessionToken = asSender ? process.env.AGENV_SESSION_TOKEN : undefined;
+  if (sessionToken) headers.Authorization = "Bearer " + sessionToken;
+  else u.searchParams.set("token", c.token);
   let res: Response;
   try {
     res = await fetch(u, {
-      method, headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-  } catch {
+  } catch (e) {
+    const name = (e as Error).name;
+    if (name === "TimeoutError" || name === "AbortError") throw new ToolError(`agenv did not answer within ${TIMEOUT_MS / 1000} s`);
     throw new ToolError(NOT_RUNNING);
   }
   let data: any = null;
@@ -127,7 +140,7 @@ function buildServer(): McpServer {
     description: "Send a message to the agent CLI running in a session. Typed in once it is idle; the result says delivered or queued.",
     inputSchema: { session, text: z.string() },
   }, tool(async ({ session: ref, text }: { session: string; text: string }) => {
-    const m = await call("POST", "/api/messages", { to: ref, text });
+    const m = await call("POST", "/api/messages", { to: ref, text }, {}, true);
     return { to: m.to, id: m.toId, status: m.status };
   }));
 
@@ -142,7 +155,7 @@ function buildServer(): McpServer {
   server.registerTool("broadcast", {
     description: "Send one message to every agent session, or to one group of them. One result per session.",
     inputSchema: { text: z.string(), group: z.string().optional().describe("Only this session group (and its subgroups)") },
-  }, tool(async ({ text, group }: { text: string; group?: string }) => call("POST", "/api/messages/many", { text, group })));
+  }, tool(async ({ text, group }: { text: string; group?: string }) => call("POST", "/api/messages/many", { text, group }, {}, true)));
 
   server.registerTool("rename_session", {
     description: "Rename a session.",
