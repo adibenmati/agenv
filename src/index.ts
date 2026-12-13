@@ -41,6 +41,7 @@ function main(): void {
     publicDir: path.join(__dirname, "..", "public"),
     watchPage: process.env.NODE_ENV !== "production",
     onShutdownRequest: (reason) => gracefulShutdown(reason),
+    onTokenChange: () => publishEndpoint(),
   });
   const { sessions, stateStore, gateway, bus } = runtime;
   const pidPath = path.join(homedir, PID_FILE);
@@ -119,6 +120,12 @@ function main(): void {
     removeEndpoint(homedir, process.pid);
   }
 
+  /** Tell `agenv mcp` where this server is and which token opens it; again whenever the token changes. */
+  function publishEndpoint(): void {
+    try { writeEndpoint(homedir, { url: endpointUrl(config.host, config.port), token: config.token, pid: process.pid, version: PKG_VERSION }); }
+    catch (e) { console.error(`[agenv] Could not write the endpoint file (agenv mcp will not find this server): ${(e as Error).message}`); }
+  }
+
   function gracefulShutdown(reason: string): void {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -178,7 +185,7 @@ function main(): void {
     // Write PID file so 'agenv stop/kill' can find us
     try { fs.writeFileSync(pidPath, JSON.stringify({ pid: process.pid, port: config.port, host: config.host, started: Date.now() })); } catch {}
     // Where `agenv mcp` finds this server (and the token to talk to it)
-    try { writeEndpoint(homedir, { url: endpointUrl(config.host, config.port), token: config.token, pid: process.pid, version: PKG_VERSION }); } catch {}
+    publishEndpoint();
   });
 }
 

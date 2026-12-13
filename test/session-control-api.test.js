@@ -41,6 +41,27 @@ describe("endpoint file", () => {
   }, { timeout: 15000 });
 });
 
+describe("endpoint file after token rotation", () => {
+  let server, home;
+  before(async () => { home = makeTempHome(); server = await startServer({ home }); }, { timeout: 30000 });
+  after(async () => { await stopProcess(server.proc); rmAll(home); });
+
+  it("holds the new token once the old one is replaced", async () => {
+    await waitFor(() => fs.existsSync(path.join(home, ".agenv-endpoint.json")), { message: "the endpoint file" });
+    assert.equal(readEndpointFile(home).token, TOKEN);
+    const r = await post("/api/token/rotate", {});
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    assert.notEqual(r.body.token, TOKEN);
+    const ep = await waitFor(() => { const e = readEndpointFile(home); return e.token === r.body.token && e; }, { message: "the endpoint file to get the new token" });
+    assert.equal(ep.url, `http://127.0.0.1:${server.port}`);
+    assert.equal(ep.pid, server.proc.pid);
+    // the old token is dead and the one in the file opens the server
+    assert.equal((await get("/api/sessions")).status, 401);
+    assert.equal((await get(`/api/sessions?token=${ep.token}`)).status, 200);
+  });
+});
+
 describe("session control routes", () => {
   let server, home, dir, recDir;
   const make = async (name, script) => {

@@ -73,6 +73,8 @@ export interface RuntimeOptions {
   watchPage?: boolean;
   /** Called by POST /api/shutdown. */
   onShutdownRequest?: (reason: string) => void;
+  /** The access token was replaced (token rotation): whatever stored the old one must be updated. */
+  onTokenChange?: (token: string) => void;
 }
 
 export interface Runtime extends AppDeps {
@@ -158,7 +160,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
 
   // ---- tunnel, security, transport ----
   const ngrok = new NgrokTunnel({ defaultPort: config.port });
-  const auth = new AuthService({ config, policy: ngrok });
+  const auth = new AuthService({ config, policy: ngrok, onTokenChange: o.onTokenChange });
   const server = http.createServer();
   const gateway = new WsGateway({ server, sessions, auth, policy: ngrok, bus });
 
