@@ -19,6 +19,7 @@ import { messagesPanel } from "./modules/messages.js";
 import * as claudeMd from "./modules/claudemd.js";
 import * as promptLib from "./modules/prompts.js";
 import * as claudeAccounts from "./modules/accounts.js";
+import { initSTT, toggleSTT, isSTTListening, isSTTSupported } from "./modules/stt.js";
 
 // ---------------------------------------------------------------------------
 // Runtime data
@@ -41,6 +42,8 @@ const settings = {
   agentContinue: localStorage.getItem("tl-agentContinue") === "true",
   agentSkipPerms: localStorage.getItem("tl-agentSkipPerms") === "true",
   aiModel: localStorage.getItem("tl-aiModel") || "sonnet",
+  sttModel: localStorage.getItem("tl-sttModel") || "base",
+  sttLanguage: localStorage.getItem("tl-sttLanguage") || "english",
 };
 
 /** Build the full agent command from settings */
@@ -593,9 +596,9 @@ mobile.init({
   },
   onHome() { showDashboard(); },
   getAgentCommand() { return buildAgentCommand(); },
-  onStartSTT() { startSTT(); },
-  onStopSTT() { stopSTT(); },
-  isSTTListening() { return sttListening; },
+  onStartSTT() { if (!isSTTListening()) toggleSTT(); },
+  onStopSTT() { if (isSTTListening()) toggleSTT(); },
+  isSTTListening,
 });
 
 // ---------------------------------------------------------------------------
@@ -1280,6 +1283,16 @@ if (aiModelSelect) {
   aiModelSelect.value = settings.aiModel;
   aiModelSelect.addEventListener("change", (e) => saveSetting("aiModel", e.target.value));
 }
+const sttModelSelect = $("stt-model-select");
+if (sttModelSelect) {
+  sttModelSelect.value = settings.sttModel;
+  sttModelSelect.addEventListener("change", (e) => saveSetting("sttModel", e.target.value));
+}
+const sttLanguageSelect = $("stt-language-select");
+if (sttLanguageSelect) {
+  sttLanguageSelect.value = settings.sttLanguage;
+  sttLanguageSelect.addEventListener("change", (e) => saveSetting("sttLanguage", e.target.value));
+}
 const agentContinueToggle = $("agent-continue-toggle");
 if (agentContinueToggle) {
   agentContinueToggle.checked = settings.agentContinue;
@@ -1497,81 +1510,12 @@ document.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------------------
 // Speech-to-text (shared by status bar button, right-click menu, and mobile)
 // ---------------------------------------------------------------------------
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-let sttRecognition = null;
-let sttListening = false;
-
-function startSTT() {
-  if (sttListening || !SpeechRecognition) return;
-  sttRecognition = new SpeechRecognition();
-  sttRecognition.continuous = true;
-  sttRecognition.interimResults = true;
-  sttRecognition.lang = "en-US";
-
-  sttRecognition.onresult = (event) => {
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      if (event.results[i].isFinal) {
-        const text = event.results[i][0].transcript;
-        if (text.trim()) {
-          const paneId = tabs.getActivePaneId();
-          if (paneId) sendInput(paneId, text);
-        }
-      }
-    }
-  };
-
-  sttRecognition.onerror = (event) => {
-    if (event.error !== "aborted") {
-      notif.showToast(null, "Speech error: " + event.error, "error");
-    }
-    stopSTT();
-  };
-
-  sttRecognition.onend = () => {
-    if (sttListening) {
-      try { sttRecognition.start(); } catch {}
-    }
-  };
-
-  try {
-    sttRecognition.start();
-    sttListening = true;
-    const sttBtn = $("stt-btn");
-    if (sttBtn) { sttBtn.classList.add("listening"); sttBtn.title = "Listening... (click to stop)"; }
-  } catch (e) {
-    notif.showToast(null, "Could not start speech recognition", "error");
-  }
-}
-
-function stopSTT() {
-  sttListening = false;
-  const sttBtn = $("stt-btn");
-  if (sttBtn) { sttBtn.classList.remove("listening"); sttBtn.title = "Speech to Text (click to start)"; }
-  if (sttRecognition) {
-    try { sttRecognition.stop(); } catch {}
-    sttRecognition = null;
-  }
-}
-
-function toggleSTT() {
-  if (sttListening) stopSTT();
-  else startSTT();
-}
-
-function isSTTListening() { return sttListening; }
-
-// Wire status bar button
-(function() {
-  const sttBtn = $("stt-btn");
-  if (!sttBtn) return;
-  if (!SpeechRecognition) {
-    sttBtn.title = "Speech recognition not supported in this browser";
-    sttBtn.style.opacity = "0.3";
-    sttBtn.style.cursor = "not-allowed";
-    return;
-  }
-  sttBtn.addEventListener("click", toggleSTT);
-})();
+initSTT({
+  getActivePaneId: () => tabs.getActivePaneId(),
+  sendInput,
+  toast: (msg, kind) => notif.showToast(null, msg, kind),
+  isMobile: () => window.matchMedia("(pointer: coarse)").matches,
+});
 
 // ---------------------------------------------------------------------------
 // Window resize + visual viewport (mobile virtual keyboard)
@@ -1719,7 +1663,7 @@ workspaceArea.addEventListener("contextmenu", (e) => {
         entry.ws.send(JSON.stringify({ type: "input", data: cmd + "\r" }));
       }
     }},
-    { label: sttListening ? "Stop Recording" : "Start Recording", action: "stt", disabled: !SpeechRecognition, handler() { toggleSTT(); }},
+    { label: isSTTListening() ? "Stop Recording" : "Start Recording", action: "stt", disabled: !isSTTSupported(), handler() { toggleSTT(); }},
     { separator: true },
     { label: "Split Right", action: "split-h", shortcut: "Ctrl+Shift+D", handler() { tabs.splitActivePane("h"); }},
     { label: "Split Down", action: "split-v", shortcut: "Ctrl+Shift+E", handler() { tabs.splitActivePane("v"); }},
