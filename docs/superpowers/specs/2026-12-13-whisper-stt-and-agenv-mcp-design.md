@@ -41,7 +41,8 @@ Electron ships no such key: verified on Electron 41.2.1 from a localhost page â€
   downloads the file from `https://huggingface.co/<repo>/resolve/main/<file>` to a temp file, renames it into place,
   and serves it; concurrent requests for the same file share one download. Only a fixed allowlist of repos is
   accepted (the three models below) â€” no open proxy; path traversal rejected. transformers.js is pointed at this route
-  (`env.remoteHost` / `env.remotePathTemplate`, `env.allowLocalModels = false`).
+  (`env.remoteHost` / `env.remotePathTemplate`, `env.allowLocalModels = false`). The worker's downloads authenticate by appending the page's `?token=` (custom
+  fetch / URL template); in credentials mode the same-origin cookie already covers it.
 - **Models (setting "Speech model"):** Tiny (~40 MB), **Base (~80 MB, default)**, Small (~250 MB, much better for
   Hebrew). Use the ONNX Whisper repos from `onnx-community` (or `Xenova`) with quantized weights; the exact repo ids
   and dtype are the builder's choice, recorded in one constant.
