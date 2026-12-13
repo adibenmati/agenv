@@ -12,11 +12,16 @@ const ALLOWED_REPO = "onnx-community/whisper-base";
 
 /** A stand-in for jsDelivr / Hugging Face: counts hits and can be told to be slow or to die mid-body. */
 function fakeUpstream() {
-  const state = { hits: 0, urls: [], delayMs: 0, breakNext: false, gzip: false, body: "fake-body-" + "x".repeat(2000) };
+  const state = { hits: 0, urls: [], delayMs: 0, breakNext: false, resetNext: false, gzip: false, body: "fake-body-" + "x".repeat(2000) };
   const server = http.createServer((req, res) => {
     state.hits++;
     state.urls.push(req.url);
     const send = () => {
+      if (state.resetNext) { // connection reset before any response, like the huggingface.co resets seen live
+        state.resetNext = false;
+        req.socket.destroy();
+        return;
+      }
       if (state.breakNext) {
         state.breakNext = false;
         res.writeHead(200, { "Content-Length": String(state.body.length) });
@@ -77,7 +82,7 @@ describe("STT file cache", () => {
   }, { timeout: 30000 });
   after(async () => { await server.stop(); await fake.close(); });
   beforeEach(() => {
-    fake.state.hits = 0; fake.state.urls = []; fake.state.delayMs = 0; fake.state.breakNext = false; fake.state.gzip = false;
+    fake.state.hits = 0; fake.state.urls = []; fake.state.delayMs = 0; fake.state.breakNext = false; fake.state.resetNext = false; fake.state.gzip = false;
     fs.rmSync(cacheDir, { recursive: true, force: true });
   });
 
@@ -116,6 +121,14 @@ describe("STT file cache", () => {
     assert.equal(b.status, 200);
     assert.equal(fake.state.hits, 1);
     assert.ok(fs.existsSync(path.join(cacheDir, "model", ...ALLOWED_REPO.split("/"), "onnx", "encoder_model_quantized.onnx")));
+  });
+
+  it("retries once when the upstream connection is reset before it answers", async () => {
+    fake.state.resetNext = true;
+    const r = await raw(server.port, `/api/stt/files/model/${ALLOWED_REPO}/config.json`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body, fake.state.body);
+    assert.equal(fake.state.hits, 2);
   });
 
   it("concurrent misses share one download", async () => {

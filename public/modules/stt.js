@@ -15,6 +15,7 @@ const MODELS = {
 const LANGUAGES = { english: "english", hebrew: "hebrew", auto: null };
 
 const IDLE_TITLE = "Speech to Text (click to start)";
+const FAIL_TOAST_QUIET_MS = 10000; // one "Speech recognition failed" toast per burst of failures
 const MIC_LABEL = "\u{1F3A4}";
 
 let o = null; // initSTT options
@@ -91,20 +92,22 @@ const w = {
   capture: null,      // { stream, ctx, node }
   segmenter: null,
   startPane: null,    // active pane when the utterance in progress began
-  lastPane: null,     // pane that got the previous text this session (for the joining space)
-  language: null,
+  lastPane: null,     // pane that got the previous text (for the joining space)
+  language: null,     // language of this session, stored on each utterance
+  session: 0,         // bumped by every start and stop, so a late openMic knows it is stale
   worker: null,
   workerModel: null,
   ready: null,        // Promise resolved when the worker's model is loaded
   downloading: null,  // download percent while the model loads, else null
-  queue: [],          // utterances waiting: { id, paneId, audio }
+  queue: [],          // utterances waiting: { id, paneId, audio, language }
   busy: null,         // the utterance the worker is transcribing
   nextId: 1,
+  lastFailToast: 0,   // when "Speech recognition failed" was last shown
 };
 
 function render() {
   const btn = $("stt-btn");
-  if (!btn || useWebSpeech()) return;
+  if (!btn || engine === "webspeech") return;
   const transcribing = !!w.busy || (w.queue.length > 0 && w.downloading === null);
   btn.classList.toggle("listening", w.listening);
   btn.classList.toggle("transcribing", transcribing);
@@ -147,7 +150,13 @@ function ensureWorker(modelKey) {
       if (data.type === "progress") { w.downloading = data.pct; render(); }
       else if (data.type === "ready") { w.downloading = null; render(); resolve(); }
       else if (data.type === "error" && data.id == null) failLoad(data.message);
-      else if (data.type === "error") { o.toast("Speech recognition failed: " + data.message, "error"); finishJob(""); }
+      else if (data.type === "error" && w.busy && data.id === w.busy.id) {
+        if (Date.now() - w.lastFailToast > FAIL_TOAST_QUIET_MS) {
+          w.lastFailToast = Date.now();
+          o.toast("Speech recognition failed: " + data.message, "error");
+        }
+        finishJob("");
+      }
       else if (data.type === "text" && w.busy && data.id === w.busy.id) finishJob(data.text);
     };
     worker.onerror = (e) => { if (worker === w.worker) failLoad(e.message || "the speech worker crashed"); };
@@ -184,12 +193,12 @@ function pump() {
     if (worker !== w.worker || w.busy || !w.queue.length) return;
     w.busy = w.queue.shift();
     render();
-    worker.postMessage({ type: "transcribe", id: w.busy.id, audio: w.busy.audio, language: w.language }, [w.busy.audio.buffer]);
+    worker.postMessage({ type: "transcribe", id: w.busy.id, audio: w.busy.audio, language: w.busy.language }, [w.busy.audio.buffer]);
   });
 }
 
 function enqueue(audio, paneId) {
-  w.queue.push({ id: w.nextId++, paneId, audio });
+  w.queue.push({ id: w.nextId++, paneId, audio, language: w.language });
   pump();
 }
 
@@ -206,20 +215,27 @@ async function openMic() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   let ctx;
   try {
-    // Whisper's own rate, so the browser does the resampling; Firefox refuses to mix rates, so fall back to the default.
-    ctx = new AudioContext({ sampleRate: 16000 });
-    ctx.createMediaStreamSource(stream).disconnect();
-  } catch {
+    try {
+      // Whisper's own rate, so the browser does the resampling; Firefox refuses to mix rates, so fall back to the default.
+      ctx = new AudioContext({ sampleRate: 16000 });
+      ctx.createMediaStreamSource(stream).disconnect();
+    } catch {
+      if (ctx) ctx.close().catch(() => {});
+      ctx = null;
+      ctx = new AudioContext();
+    }
+    await ctx.audioWorklet.addModule(new URL("./stt-worklet.js", import.meta.url));
+    const source = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, "stt-capture", { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+    node.port.onmessage = ({ data }) => onSamples(data, ctx.sampleRate);
+    source.connect(node);
+    if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+    return { stream, ctx, node };
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
     if (ctx) ctx.close().catch(() => {});
-    ctx = new AudioContext();
+    throw e;
   }
-  await ctx.audioWorklet.addModule(new URL("./stt-worklet.js", import.meta.url));
-  const source = ctx.createMediaStreamSource(stream);
-  const node = new AudioWorkletNode(ctx, "stt-capture", { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
-  node.port.onmessage = ({ data }) => onSamples(data, ctx.sampleRate);
-  source.connect(node);
-  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
-  return { stream, ctx, node };
 }
 
 function micError(e) {
@@ -236,20 +252,23 @@ async function startWhisper() {
     return;
   }
   w.listening = true;
+  const session = ++w.session;
   w.language = LANGUAGES[setting("tl-sttLanguage", LANGUAGES, "english")];
-  w.lastPane = null;
+  if (!w.busy && !w.queue.length) w.lastPane = null; // text still on its way keeps joining the previous text
   w.startPane = null;
   render();
   let capture;
   try {
     capture = await openMic();
   } catch (e) {
+    if (session !== w.session) return; // stopped (and maybe restarted) meanwhile
     w.listening = false;
     render();
     o.toast(micError(e), "error");
     return;
   }
-  if (!w.listening) { releaseMic(capture); return; } // stopped while the permission prompt was up
+  // Stopped while the permission prompt was up, or stopped and started again: this capture is not the current one.
+  if (session !== w.session || !w.listening) { releaseMic(capture); return; }
   w.capture = capture;
   w.segmenter = new Segmenter();
   ensureWorker(setting("tl-sttModel", MODELS, "base"));
@@ -265,6 +284,7 @@ function releaseMic(c) {
 
 function stopWhisper() {
   w.listening = false;
+  w.session++;
   releaseMic(w.capture);
   w.capture = null;
   if (w.segmenter) {
@@ -279,7 +299,13 @@ function stopWhisper() {
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
-function useWebSpeech() { return !!SpeechRecognition && !!o && o.isMobile(); }
+// Web Speech only on phones, and never in the desktop app: Electron's Web Speech always fails with "network"
+// (a touch-screen laptop would otherwise count as a phone).
+function useWebSpeech() {
+  return !!SpeechRecognition && !!o && o.isMobile() && !/\bElectron\//.test(navigator.userAgent);
+}
+
+let engine = null; // "webspeech" | "whisper": chosen once per session, at start
 
 export function isSTTSupported() {
   if (useWebSpeech()) return true;
@@ -288,13 +314,17 @@ export function isSTTSupported() {
 }
 
 export function isSTTListening() {
-  return useWebSpeech() ? sttListening : w.listening;
+  return engine === "webspeech" ? sttListening : w.listening;
 }
 
 export function toggleSTT() {
+  if (isSTTListening()) {
+    if (engine === "webspeech") stopWebSpeech(); else stopWhisper();
+    return;
+  }
   if (!isSTTSupported()) return;
-  if (useWebSpeech()) { if (sttListening) stopWebSpeech(); else startWebSpeech(); return; }
-  if (w.listening) stopWhisper(); else startWhisper();
+  engine = useWebSpeech() ? "webspeech" : "whisper";
+  if (engine === "webspeech") startWebSpeech(); else startWhisper();
 }
 
 export function initSTT(opts) {

@@ -17,6 +17,8 @@ export const ONNXRUNTIME_WEB_VERSION = "1.31.0-dev.20260914-8d85527a0";
 
 const DEFAULT_CDN = "https://cdn.jsdelivr.net";
 const DEFAULT_HF = "https://huggingface.co";
+/** Pause before the one retry of an upstream request that failed before answering. */
+const RETRY_DELAY_MS = 500;
 
 /** One path segment of anything we cache or fetch: no separators, no leading dot (so no `.`, `..` or hidden files). */
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.@+=~-]*$/;
@@ -98,13 +100,25 @@ export class SttFiles {
     throw new HttpError(404, "Not found");
   }
 
+  /**
+   * fetch(), tried a second time after a short pause when the first attempt fails before any response (a network
+   * error or a connection reset — huggingface.co resets connections now and then). A failure mid-body is not retried.
+   */
+  private async fetchOnceMore(url: string): Promise<Response> {
+    try {
+      return await this.fetchFn(url);
+    } catch {
+      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+      try { return await this.fetchFn(url); } catch (e) { throw new HttpError(502, `Download failed: ${message(e)}`); }
+    }
+  }
+
   /** Downloads to a temporary file beside the target and renames it into place, so a cached file is always whole. */
   private async download(url: string, target: string): Promise<string> {
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
     const part = `${target}.part-${Math.random().toString(36).slice(2, 10)}`;
     try {
-      let res: Response;
-      try { res = await this.fetchFn(url); } catch (e) { throw new HttpError(502, `Download failed: ${message(e)}`); }
+      const res = await this.fetchOnceMore(url);
       if (res.status === 404) throw new HttpError(404, "Not found upstream");
       if (!res.ok || !res.body) throw new HttpError(502, `Download failed: upstream answered ${res.status}`);
       // Content-Length counts the encoded bytes; fetch hands us the decoded body, so only compare an unencoded one
