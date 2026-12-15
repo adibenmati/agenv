@@ -302,5 +302,25 @@
  {
   "method": "POST",
   "path": "/api/claude-accounts/sign-in"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stt/files/:kind/*"
+ },
+ {
+  "method": "GET",
+  "path": "/api/sessions/resolve"
+ },
+ {
+  "method": "GET",
+  "path": "/api/sessions/:id/output"
+ },
+ {
+  "method": "POST",
+  "path": "/api/sessions/:id/input"
+ },
+ {
+  "method": "POST",
+  "path": "/api/claude/mcp-install"
  }
 ]

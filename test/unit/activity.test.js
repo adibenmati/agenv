@@ -4,7 +4,7 @@ const { describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { TypedEmitter } = require("../../dist/core/TypedEmitter");
 const { OutputAnalyzer } = require("../../dist/sessions/OutputAnalyzer");
-const { lastTitle, parseTitle, recordActivity, tailLines, ACTIVITY_LOG_MAX } = require("../../dist/sessions/activity");
+const { lastTitle, parseTitle, recordActivity, plainLines, tailLines, ACTIVITY_LOG_MAX } = require("../../dist/sessions/activity");
 
 const ESC = String.fromCharCode(27), BEL = String.fromCharCode(7);
 const osc = (t, n = 0) => ESC + "]" + n + ";" + t + BEL;
@@ -110,5 +110,13 @@ describe("OutputAnalyzer: activity from the title", () => {
       assert.deepEqual([s.activity.text, s.activity.busy], ["Next task", false]);
       assert.equal(s.activityLog.length, 2);
     } finally { mock.timers.reset(); }
+  });
+});
+
+describe("plainLines", () => {
+  it("keeps what a carriage return redrew last, strips escapes, keeps blank lines and long lines", () => {
+    const long = "x".repeat(500);
+    const out = "50%\r100%\r\n" + ESC + "[31mred" + ESC + "[0m\n\n" + long + "\nend";
+    assert.deepEqual(plainLines(out), ["100%", "red", "", long, "end"]);
   });
 });

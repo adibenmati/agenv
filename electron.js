@@ -1,7 +1,7 @@
 // electron.js — Agenv desktop app
 "use strict";
 
-const { app, BrowserWindow, shell, Menu, dialog, Tray, nativeImage } = require("electron");
+const { app, BrowserWindow, shell, Menu, dialog, Tray, nativeImage, session } = require("electron");
 const { spawn } = require("child_process");
 const path = require("path");
 const net = require("net");
@@ -35,6 +35,24 @@ function findFreePort(preferred = 7681) {
 
 function getURL() {
   return `http://127.0.0.1:${PORT}/?token=${TOKEN}`;
+}
+
+// Dictation needs the microphone: grant it to agenv's own page only. Every other permission keeps Electron's default
+// (granted), as before these handlers existed.
+function isAgenvOrigin(url) {
+  try { return new URL(url).origin === `http://127.0.0.1:${PORT}`; } catch { return false; }
+}
+
+function restrictMicrophone() {
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (permission !== "media") return callback(true);
+    const audioOnly = (details.mediaTypes || []).every((t) => t === "audio");
+    callback(audioOnly && isAgenvOrigin(details.requestingUrl || webContents.getURL()));
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    if (permission !== "media") return true;
+    return isAgenvOrigin(requestingOrigin);
+  });
 }
 
 // Wait for the server to accept connections
@@ -220,6 +238,7 @@ app.whenReady().then(async () => {
   }
 
   buildMenu();
+  restrictMicrophone();
   createWindow();
 
   app.on("activate", () => {

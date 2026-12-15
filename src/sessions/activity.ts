@@ -92,14 +92,22 @@ export function recordActivity(s: HasActivity, text: string, source: ActivitySou
   return true;
 }
 
+/**
+ * Terminal output as plain text lines: no escape codes or control characters, and for a line redrawn with a carriage
+ * return ("50%\r100%") only what was drawn last. Blank lines are kept.
+ */
+export function plainLines(text: string): string[] {
+  const plain = String(text || "").replace(STRIP_ANSI, "");
+  return plain.split(/\r?\n/).map((raw) => {
+    const parts = raw.split("\r");
+    return parts[parts.length - 1].replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trimEnd();
+  });
+}
+
 /** The last `n` non-empty lines of terminal output, without escape codes. */
 export function tailLines(text: string, n: number): string[] {
-  const plain = String(text || "").replace(STRIP_ANSI, "");
   const lines: string[] = [];
-  for (const raw of plain.split(/\r?\n/)) {
-    // A carriage return without a newline redraws the line; keep what was drawn last.
-    const parts = raw.split("\r");
-    const line = parts[parts.length - 1].replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trimEnd();
+  for (const line of plainLines(text)) {
     if (line.trim()) lines.push(line.length > 300 ? line.slice(0, 300) + "…" : line);
   }
   return lines.slice(-n);

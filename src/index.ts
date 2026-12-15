@@ -9,6 +9,7 @@ import { printBanner } from "./banner";
 import { PID_FILE, PKG_VERSION, runCommand } from "./cli/commands";
 import { runMessagingCommand } from "./cli/messaging";
 import { Config } from "./core/Config";
+import { endpointUrl, removeEndpoint, writeEndpoint } from "./core/endpointFile";
 import { buildRuntime } from "./runtime";
 import type { IPty, PtyFactory } from "./sessions/pty";
 
@@ -17,6 +18,12 @@ function main(): void {
   const cmd = process.argv[2];
   if (cmd === "sessions" || cmd === "send") {
     void runMessagingCommand(cmd, process.argv.slice(2)).then((code) => process.exit(code ?? 0));
+    return;
+  }
+  // mcp: a stdio MCP server for Claude Code that drives the running agenv over its HTTP API; no server of our own.
+  // Loaded only here, so the agenv server never loads the MCP SDK.
+  if (cmd === "mcp") {
+    void import("./cli/mcp").then((m) => m.runMcp()).catch((e) => { console.error("[agenv mcp]", e); process.exit(1); });
     return;
   }
 
@@ -40,6 +47,7 @@ function main(): void {
     publicDir: path.join(__dirname, "..", "public"),
     watchPage: process.env.NODE_ENV !== "production",
     onShutdownRequest: (reason) => gracefulShutdown(reason),
+    onTokenChange: () => publishEndpoint(),
   });
   const { sessions, stateStore, gateway, bus } = runtime;
   const pidPath = path.join(homedir, PID_FILE);
@@ -110,11 +118,18 @@ function main(): void {
   });
 
   // ---- shutdown: save state on ALL exit paths ----
-  function removePidFile(): void {
+  function removeRunFiles(): void {
     // Only our own: a second agenv that failed to start must not delete the PID file of the one that is running.
     try {
       if (JSON.parse(fs.readFileSync(pidPath, "utf8")).pid === process.pid) fs.unlinkSync(pidPath);
     } catch {}
+    removeEndpoint(homedir, process.pid);
+  }
+
+  /** Tell `agenv mcp` where this server is and which token opens it; again whenever the token changes. */
+  function publishEndpoint(): void {
+    try { writeEndpoint(homedir, { url: endpointUrl(config.host, config.port), token: config.token, pid: process.pid, version: PKG_VERSION }); }
+    catch (e) { console.error(`[agenv] Could not write the endpoint file (agenv mcp will not find this server): ${(e as Error).message}`); }
   }
 
   function gracefulShutdown(reason: string): void {
@@ -123,7 +138,7 @@ function main(): void {
     console.log(`\n[agenv] ${reason} — saving state...`);
     try { stateStore.saveNow(); } catch {}
     clearInterval(periodicSave);
-    removePidFile();
+    removeRunFiles();
     try { sessions.shutdown(); } catch {}          // saves every scrollback, then kills the shells
     void runtime.dispose().then(() => {
       console.log("[agenv] Server closed.");
@@ -149,7 +164,7 @@ function main(): void {
   if (process.platform === "win32") process.on("SIGBREAK", () => gracefulShutdown("Ctrl+Break"));
   process.on("exit", () => {
     if (!shuttingDown && !startupFailed) { try { stateStore.saveNow(); } catch {} try { sessions.saveAllScrollback(true); } catch {} }
-    removePidFile();
+    removeRunFiles();
     try { runtime.automation.releaseOwnership(); } catch {}
   });
 
@@ -175,6 +190,8 @@ function main(): void {
     } catch (e) { console.error(`[agenv] Routine scheduler failed to start: ${(e as Error).message}`); }
     // Write PID file so 'agenv stop/kill' can find us
     try { fs.writeFileSync(pidPath, JSON.stringify({ pid: process.pid, port: config.port, host: config.host, started: Date.now() })); } catch {}
+    // Where `agenv mcp` finds this server (and the token to talk to it)
+    publishEndpoint();
   });
 }
 

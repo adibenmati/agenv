@@ -41,6 +41,7 @@ import { GitService } from "./features/GitService";
 import { NgrokTunnel } from "./features/NgrokTunnel";
 import { PromptLibrary } from "./features/PromptLibrary";
 import { SearchService } from "./features/SearchService";
+import { SttFiles } from "./features/SttFiles";
 import { SystemStats } from "./features/SystemStats";
 import type { AppDeps } from "./http/AppDeps";
 import { createApp } from "./http/createApp";
@@ -72,6 +73,8 @@ export interface RuntimeOptions {
   watchPage?: boolean;
   /** Called by POST /api/shutdown. */
   onShutdownRequest?: (reason: string) => void;
+  /** The access token was replaced (token rotation): whatever stored the old one must be updated. */
+  onTokenChange?: (token: string) => void;
 }
 
 export interface Runtime extends AppDeps {
@@ -157,7 +160,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
 
   // ---- tunnel, security, transport ----
   const ngrok = new NgrokTunnel({ defaultPort: config.port });
-  const auth = new AuthService({ config, policy: ngrok });
+  const auth = new AuthService({ config, policy: ngrok, onTokenChange: o.onTokenChange });
   const server = http.createServer();
   const gateway = new WsGateway({ server, sessions, auth, policy: ngrok, bus });
 
@@ -221,6 +224,7 @@ export function buildRuntime(o: RuntimeOptions): Runtime {
     search: new SearchService(),
     ai: new AiService(),
     prompts: new PromptLibrary(path.join(claude.home, "agenv-prompts.json")),
+    stt: new SttFiles({ dir: path.join(homedir, ".agenv-models"), cdn: process.env.AGENV_STT_CDN, hf: process.env.AGENV_STT_HF }),
     ngrok, stats: new SystemStats(), pages, publicDir: o.publicDir,
     shutdown: o.onShutdownRequest || (() => {}),
   };

@@ -26,7 +26,7 @@ const WRITE_PATHS = ["/api/sessions", "/api/git/stage", "/api/git/commit", "/api
   "/api/git/stash-pop", "/api/git/worktree-add", "/api/session-groups",
   "/api/file", "/api/upload", "/api/clip", "/api/shutdown", "/api/quick-launch",
   "/api/agents", "/api/claude/conversations", "/api/routines", "/api/runs", "/api/automation", "/api/messages",
-  "/api/claude-accounts"];
+  "/api/claude-accounts", "/api/claude/mcp-install"];
 
 const RATE_LIMIT_PER_MINUTE = 600;
 
@@ -53,7 +53,7 @@ export class AuthService {
   private readonly buckets = new Map<string, { count: number; windowStart: number }>();
   private readonly sweep: NodeJS.Timeout;
 
-  constructor(private readonly o: { config: Config; policy: NgrokPolicy }) {
+  constructor(private readonly o: { config: Config; policy: NgrokPolicy; onTokenChange?: (token: string) => void }) {
     const auth = o.config.get("auth") as { username?: string; password?: string } | undefined;
     this.credentials = !!(auth && auth.username && auth.password);   // decided once, at startup
     // Clean up stale rate-limit buckets every 5 minutes
@@ -136,6 +136,7 @@ export class AuthService {
     const token = crypto.randomBytes(24).toString("hex");
     this.o.config.token = token;
     this.o.config.set("token", token);
+    try { this.o.onTokenChange?.(token); } catch {}
     return token;
   }
 

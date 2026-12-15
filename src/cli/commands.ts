@@ -17,6 +17,7 @@ const HELP = `
     agenv run <command...>       Start & auto-run a command
     agenv sessions               (inside a session) List sessions you can message
     agenv send <name> <text...>  (inside a session) Message another session
+    agenv mcp                    MCP server for Claude Code (claude mcp add --scope user agenv -- agenv mcp)
     agenv stop                   Stop running server
     agenv kill                   Force-kill running server
     agenv set <key> <value>      Set a config value
