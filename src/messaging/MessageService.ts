@@ -308,10 +308,10 @@ export class MessageService {
     this.pairSends.set(key, recent);
   }
 
-  /** The session a name or id refers to (the rules `agenv send` uses): 400 empty, 404 unknown, 409 ambiguous. */
-  resolveSession(ref: string): Session {
+  /** The session a name or id refers to (the rules `agenv send` uses): 400 empty (`whenEmpty` is what it says), 404 unknown, 409 ambiguous. */
+  resolveSession(ref: string, whenEmpty = "Say who the message is for"): Session {
     const r = String(ref == null ? "" : ref).trim();
-    if (!r) throw new HttpError(400, "Say who the message is for");
+    if (!r) throw new HttpError(400, whenEmpty);
     const num = /^#?(\d+)$/.exec(r);
     if (num) {
       const byId = this.get(parseInt(num[1], 10));

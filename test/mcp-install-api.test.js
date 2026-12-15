@@ -68,6 +68,21 @@ describe("POST /api/claude/mcp-install", () => {
     assert.match(r.body.error, /cannot write config/);
   });
 
+  it("says the old registration was removed when add fails after remove succeeded", async () => {
+    await start({ FAKE_CLAUDE_FAIL_ADD: "1" });
+    const r = await install();
+    assert.equal(r.status, 502);
+    assert.match(r.body.error, /cannot write config/);
+    assert.match(r.body.error, /previous agenv registration was removed/);
+    assert.match(r.body.error, /claude mcp add --scope user agenv/);
+  });
+
+  it("does not claim a removal when remove failed too", async () => {
+    await start({ FAKE_CLAUDE_FAIL: "1" });
+    const r = await install();
+    assert.doesNotMatch(r.body.error, /was removed/);
+  });
+
   it("reports a claude that cannot be started", async () => {
     await start({ AGENV_CLAUDE_BIN: path.join(os.tmpdir(), "agenv-no-such-claude.exe") });
     const r = await install();

@@ -1,8 +1,9 @@
 // `agenv mcp`: a stdio MCP server that lets Claude Code list, read, create, drive, message, rename and close the
 // sessions of the running agenv. It talks to agenv's HTTP API with the main token, found afresh on every tool call
 // (AGENV_URL + AGENV_TOKEN, else the endpoint file), so an agenv restart is picked up. Messages sent from inside a
-// session go out under that session's own token (AGENV_SESSION_TOKEN), so agenv knows who sends them. stdout carries only the
-// protocol; anything else goes to stderr.
+// session go out under that session's own token (AGENV_SESSION_TOKEN), so agenv knows who sends them. That identity
+// (AGENV_SESSION_ID / AGENV_SESSION_TOKEN) is trusted only while AGENV_URL is the agenv this MCP talks to: a session id
+// means nothing to another agenv instance. stdout carries only the protocol; anything else goes to stderr.
 import * as os from "os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -44,7 +45,7 @@ async function call(method: string, path: string, body?: unknown, query: Record<
   for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const sessionToken = asSender ? process.env.AGENV_SESSION_TOKEN : undefined;
+  const sessionToken = asSender && sameUrl(process.env.AGENV_URL || "", c.url) ? process.env.AGENV_SESSION_TOKEN : undefined;
   if (sessionToken) headers.Authorization = "Bearer " + sessionToken;
   else u.searchParams.set("token", c.token);
   let res: Response;
@@ -68,7 +69,23 @@ async function resolve(ref: string): Promise<number> {
   return (await call("GET", "/api/sessions/resolve", undefined, { who: ref })).id;
 }
 
-const callerId = (): string | undefined => process.env.AGENV_SESSION_ID || undefined;
+/** The same server address, ignoring a trailing slash and localhost vs 127.0.0.1 (the session environment and the endpoint file spell it differently). */
+function sameUrl(a: string, b: string): boolean {
+  const norm = (u: string): string => {
+    try {
+      const x = new URL(u);
+      return `${x.protocol}//${x.hostname === "localhost" ? "127.0.0.1" : x.hostname}:${x.port}`;
+    } catch { return u.replace(/\/+$/, ""); }
+  };
+  return norm(a) === norm(b);
+}
+
+/** The session this MCP runs in, when its environment was set by the agenv it now talks to; else undefined. */
+function callerId(): string | undefined {
+  const { AGENV_URL, AGENV_SESSION_ID } = process.env;
+  if (!AGENV_URL || !AGENV_SESSION_ID) return undefined;
+  try { return sameUrl(AGENV_URL, connect().url) ? AGENV_SESSION_ID : undefined; } catch { return undefined; }
+}
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 

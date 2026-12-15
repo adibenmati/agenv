@@ -130,6 +130,21 @@ describe("session control routes", () => {
     assert.equal((await get("/api/sessions/9999/output")).status, 404);
   }, { timeout: 40000 });
 
+  it("output keeps what a carriage return redrew last, and does not cut long lines", async () => {
+    const id = await make("redraw", `process.stdout.write("50%\\r100%\\n"); console.log("x".repeat(500)); console.log("END"); setInterval(() => {}, 1000);\n`);
+    await waitFor(async () => (await lines(id)).includes("END"), { timeout: 20000, message: "the output" });
+    const l = await lines(id);
+    assert.ok(l.includes("100%"), JSON.stringify(l));
+    assert.ok(!l.some((x) => x.includes("50%")), JSON.stringify(l));
+    assert.ok(l.includes("x".repeat(500)), "long lines are not cut");
+  }, { timeout: 40000 });
+
+  it("an empty session reference asks which session", async () => {
+    const r = await get("/api/sessions/resolve?who=");
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "Say which session");
+  });
+
   it("input types text and optional enter", async () => {
     const id = await make("echoer",
       `process.stdin.setEncoding("utf8"); let b = "";\n` +

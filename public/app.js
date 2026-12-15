@@ -433,7 +433,7 @@ claudeSearch.init({
   async onResumeSession(cwd, command, conversationId) {
     showTerminals();
     const fullCmd = conversationId ? buildAgentCommand({ agent: "claude", resumeId: conversationId })
-      : command.includes("--") ? command : buildAgentCommand({ continue: true });
+      : (command || "").includes("--") ? command : buildAgentCommand({ continue: true });
     const toolName = fullCmd.split(/\s/)[0];
     const name = toolName.charAt(0).toUpperCase() + toolName.slice(1);
     try {

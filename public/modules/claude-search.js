@@ -360,7 +360,7 @@ function renderDetail(s) {
 
   // Action buttons
   h += `<div class="cs-detail-actions">`;
-  h += `<button class="cs-d-btn resume" data-act="resume" data-id="${esc(s.id)}">&#9654; Resume Agent</button>`;
+  h += `<button class="cs-d-btn resume" data-act="resume" data-id="${esc(s.id)}">&#9654; Resume conversation</button>`;
   h += `<button class="cs-d-btn" data-act="fork" data-id="${esc(s.id)}">Fork conversation</button>`;
   h += `<button class="cs-d-btn" data-act="make-agent" data-id="${esc(s.id)}">Make agent from this\u2026</button>`;
   h += `<button class="cs-d-btn" data-act="open-dir" data-id="${esc(s.id)}">Open Folder</button>`;

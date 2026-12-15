@@ -103,7 +103,7 @@
   },
   "author": "Adi Ben Matitiau",
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=18"
   },
   "files": [
     "cli.js",

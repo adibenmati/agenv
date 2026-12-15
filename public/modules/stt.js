@@ -17,6 +17,7 @@ const LANGUAGES = { english: "english", hebrew: "hebrew", auto: null };
 const IDLE_TITLE = "Speech to Text (click to start)";
 const FAIL_TOAST_QUIET_MS = 10000; // one "Speech recognition failed" toast per burst of failures
 const MIC_LABEL = "\u{1F3A4}";
+const IDLE_RELEASE_MS = 10 * 60 * 1000; // an unused worker is ended after this, freeing the model's memory
 
 let o = null; // initSTT options
 
@@ -103,9 +104,28 @@ const w = {
   busy: null,         // the utterance the worker is transcribing
   nextId: 1,
   lastFailToast: 0,   // when "Speech recognition failed" was last shown
+  idleTimer: null,    // ends the worker after IDLE_RELEASE_MS of no listening and no work
 };
 
+// The worker holds the whole model in memory. Not listening and nothing queued or running for ten minutes: end it;
+// the next start loads the model again from the browser's cache (no new download).
+function syncIdleRelease() {
+  const idle = !!w.worker && !w.listening && !w.busy && !w.queue.length && w.downloading === null;
+  if (!idle) {
+    if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+    return;
+  }
+  if (w.idleTimer) return;
+  w.idleTimer = setTimeout(() => {
+    w.idleTimer = null;
+    if (!w.worker || w.listening || w.busy || w.queue.length || w.downloading !== null) return;
+    w.worker.terminate();
+    w.worker = null; w.workerModel = null; w.ready = null;
+  }, IDLE_RELEASE_MS);
+}
+
 function render() {
+  syncIdleRelease();
   const btn = $("stt-btn");
   if (!btn || engine === "webspeech") return;
   const transcribing = !!w.busy || (w.queue.length > 0 && w.downloading === null);

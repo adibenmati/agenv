@@ -15,6 +15,7 @@ const CLI_JS = path.join(__dirname, "..", "cli.js");
 const TOOLS = ["broadcast", "close_session", "create_session", "list_sessions", "read_output", "rename_session", "send_message", "type_input"];
 const rmAll = (...dirs) => { for (const d of dirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} } };
 const exited = (proc) => new Promise((resolve) => { if (proc.exitCode != null) resolve(); else proc.once("exit", resolve); });
+const agenvUrl = (server) => `http://127.0.0.1:${server.port}`;
 const api = (server, method, p, body) => request(method, p, { body, port: server.port });
 
 /** A `codex` on PATH that records every line typed into it, so nothing real ever starts. */
@@ -115,7 +116,7 @@ describe("agenv mcp", () => {
   it("list_sessions marks the caller", async () => {
     const a = (await api(server, "POST", "/api/sessions", { name: "caller" })).body;
     const b = (await api(server, "POST", "/api/sessions", { name: "other" })).body;
-    const inside = await startMcp(home, { AGENV_SESSION_ID: String(a.id) });
+    const inside = await startMcp(home, { AGENV_URL: agenvUrl(server), AGENV_SESSION_ID: String(a.id) });
     try {
       const r = await inside.call("list_sessions");
       assert.equal(r.isError, false, r.text);
@@ -205,7 +206,7 @@ describe("agenv mcp", () => {
     await waitFor(async () => (await api(server, "GET", "/api/sessions")).body.find((s) => s.id === tgt.id && s.tool === "codex"), { message: "codex to be detected" });
     await new Promise((r) => setTimeout(r, 3000));
 
-    const inside = await startMcp(home, { AGENV_SESSION_ID: env.id, AGENV_SESSION_TOKEN: env.token });
+    const inside = await startMcp(home, { AGENV_URL: agenvUrl(server), AGENV_SESSION_ID: env.id, AGENV_SESSION_TOKEN: env.token });
     try {
       const many = await inside.call("broadcast", { text: "crew sync", group: "crew" });
       assert.equal(many.isError, false, many.text);
@@ -226,7 +227,7 @@ describe("agenv mcp", () => {
 
   it("close_session refuses the caller", async () => {
     const me = (await api(server, "POST", "/api/sessions", { name: "me-myself" })).body;
-    const inside = await startMcp(home, { AGENV_SESSION_ID: String(me.id) });
+    const inside = await startMcp(home, { AGENV_URL: agenvUrl(server), AGENV_SESSION_ID: String(me.id) });
     try {
       for (const ref of [String(me.id), "me-myself"]) {
         const r = await inside.call("close_session", { session: ref });
@@ -240,6 +241,31 @@ describe("agenv mcp", () => {
     }
     await api(server, "DELETE", `/api/sessions/${me.id}`);
   }, { timeout: 30000 });
+
+  it("a session identity from another agenv instance is ignored", async () => {
+    const me = (await api(server, "POST", "/api/sessions", { name: "not-me" })).body;
+    // AGENV_URL names some other agenv, so AGENV_SESSION_ID is not a session of this one.
+    const elsewhere = await startMcp(home, { AGENV_URL: "http://127.0.0.1:1", AGENV_SESSION_ID: String(me.id) });
+    try {
+      const list = (await elsewhere.call("list_sessions")).data;
+      assert.ok(list.every((s) => s.you === false), "no you: true");
+      const closed = await elsewhere.call("close_session", { session: String(me.id) });
+      assert.equal(closed.isError, false, closed.text);
+      assert.equal(closed.data.closed, true);
+
+      const me2 = (await api(server, "POST", "/api/sessions", { name: "still-me" })).body;
+      // The same address with a trailing slash and as "localhost" is still this agenv: the identity counts.
+      const sameMcp = await startMcp(home, { AGENV_URL: agenvUrl(server).replace("127.0.0.1", "localhost") + "/", AGENV_SESSION_ID: String(me2.id) });
+      try {
+        assert.equal((await sameMcp.call("list_sessions")).data.find((s) => s.id === me2.id).you, true);
+        const refused = await sameMcp.call("close_session", { session: String(me2.id) });
+        assert.equal(refused.isError, true);
+      } finally { await sameMcp.stop(); }
+      await api(server, "DELETE", `/api/sessions/${me2.id}`);
+    } finally {
+      await elsewhere.stop();
+    }
+  }, { timeout: 40000 });
 
   it("ambiguous name is an error", async () => {
     const a = (await api(server, "POST", "/api/sessions", { name: "twin" })).body;

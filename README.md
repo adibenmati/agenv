@@ -132,6 +132,9 @@ Or open **Settings** and press **Add to Claude Code** under *Claude Code MCP*; a
 | `rename_session` | Rename a session |
 | `close_session` | Close a session (not the one Claude itself runs in) |
 
+### Dictation
+Click the mic in the status bar to talk instead of type: your speech is typed into the active pane (without Enter). It is transcribed locally with Whisper, so nothing leaves your machine. The first use downloads the speech model once (roughly 200 MB for Base on a machine with a GPU, less on others); after that it works offline. Pick the model and language in Settings.
+
 ### Desktop app
 When Electron is installed globally (`npm i -g electron`), `agenv` launches as a native desktop app with OS-level keyboard shortcuts and window management. The server runs internally on localhost — no exposed port.
 

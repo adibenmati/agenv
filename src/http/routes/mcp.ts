@@ -49,11 +49,15 @@ export function mcpRouter(d: AppDeps): Router {
   r.post("/api/claude/mcp-install", d.auth.apiAuth, wrap(async (_req, res) => {
     if (!fs.existsSync(CLI_JS)) throw new HttpError(500, "agenv's cli.js was not found", { ok: false, error: "agenv's cli.js was not found" });
     // Replace an earlier registration (it may point at an old install); not being registered yet is fine.
-    await runClaude(["mcp", "remove", "--scope", "user", "agenv"]);
+    const removed = await runClaude(["mcp", "remove", "--scope", "user", "agenv"]);
     const command = mcpAddArgs(process.execPath, CLI_JS, !!process.versions.electron);
     const out = await runClaude(command);
     if (out.code !== 0) {
-      const error = out.stderr.trim() || out.stdout.trim() || out.message || "claude mcp add failed";
+      let error = out.stderr.trim() || out.stdout.trim() || out.message || "claude mcp add failed";
+      // The old registration is already gone: say so, and what to do about it.
+      if (removed.code === 0) {
+        error = `${error}\nThe previous agenv registration was removed. Click again to retry, or run this yourself: claude ${command.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")}`;
+      }
       throw new HttpError(502, error, { ok: false, error });
     }
     res.json({ ok: true, command, output: (out.stdout || out.stderr).trim() });

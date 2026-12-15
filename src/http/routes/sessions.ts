@@ -2,8 +2,7 @@ import { Router } from "express";
 import { HttpError } from "../../core/HttpError";
 import { GroupRegistry } from "../../sessions/GroupRegistry";
 import { parseEffort, parseModel } from "../../sessions/modelEffort";
-import { tailLines } from "../../sessions/activity";
-import { STRIP_ANSI } from "../../sessions/OutputAnalyzer";
+import { plainLines, tailLines } from "../../sessions/activity";
 import { legacyGroups, readLiveCwd, recentFolders, sessionAnalytics } from "../../sessions/queries";
 import type { AppDeps } from "../AppDeps";
 import { wrap } from "../errors";
@@ -38,7 +37,7 @@ export function sessionsRouter(d: AppDeps): Router {
 
   // A name or id -> the session it means, by the same rules as `agenv send`. Registered before the `/:id` routes.
   r.get("/api/sessions/resolve", auth, wrap((req, res) => {
-    const s = d.messages.resolveSession(str(req.query.who) ?? "");
+    const s = d.messages.resolveSession(str(req.query.who) ?? "", "Say which session");
     res.json({ id: s.id, name: s.name });
   }));
 
@@ -48,7 +47,7 @@ export function sessionsRouter(d: AppDeps): Router {
     if (s.ephemeral) throw new HttpError(403, "This session cannot be read");
     const n = parseInt(String(req.query.lines ?? ""), 10);
     const count = Math.min(OUTPUT_MAX_LINES, Math.max(1, Number.isFinite(n) ? n : OUTPUT_DEFAULT_LINES));
-    const lines = s.scrollback.read().toString("utf8").replace(STRIP_ANSI, "").replace(/\r/g, "").split("\n");
+    const lines = plainLines(s.scrollback.read().toString("utf8"));
     while (lines.length && lines[lines.length - 1] === "") lines.pop();
     res.json({ id: s.id, lines: lines.slice(-count) });
   }));
