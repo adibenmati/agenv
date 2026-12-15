@@ -428,9 +428,12 @@ sessionsPanel.init({
 claudeSearch.init({
   panel: $("claude-search-panel"),
   showContextMenu: ctxmenu.show,
-  async onResumeSession(cwd, command) {
+  // With a conversation id the command resumes exactly that conversation (--continue would pick whichever ran last in
+  // the folder), and the server starts it on the account that conversation ran on.
+  async onResumeSession(cwd, command, conversationId) {
     showTerminals();
-    const fullCmd = command.includes("--") ? command : buildAgentCommand({ continue: true });
+    const fullCmd = conversationId ? buildAgentCommand({ agent: "claude", resumeId: conversationId })
+      : command.includes("--") ? command : buildAgentCommand({ continue: true });
     const toolName = fullCmd.split(/\s/)[0];
     const name = toolName.charAt(0).toUpperCase() + toolName.slice(1);
     try {

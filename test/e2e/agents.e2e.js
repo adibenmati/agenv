@@ -36,7 +36,14 @@ async function boot(mode, work) {
   for (let i = 0; ; i++) {
     try { await get("/api/agents"); break; } catch { if (i > 60) throw new Error("server did not start"); await sleep(250); }
   }
-  return { port, proc, get, dirs: [home, state, stub] };
+  const send = (method, p, body) => new Promise((res, rej) => {
+    const data = body === undefined ? "" : JSON.stringify(body);
+    const req = http.request(`http://127.0.0.1:${port}${p}?token=T`, { method, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } }, (r) => {
+      let b = ""; r.on("data", (d) => (b += d)); r.on("end", () => { try { res({ status: r.statusCode, body: b ? JSON.parse(b) : null }); } catch (e) { rej(e); } });
+    });
+    req.on("error", rej); req.end(data);
+  });
+  return { port, proc, get, send, dirs: [home, state, stub] };
 }
 
 (async () => {
@@ -215,6 +222,36 @@ async function boot(mode, work) {
     await page.waitForFunction((id) => document.querySelector(".ag-dialog .ag-source")?.value === id, SMALL).catch(() => {});
     ok((await page.inputValue(".ag-dialog .ag-source")) === SMALL, "Make agent from this prefills the source conversation");
     await page.keyboard.press("Escape");
+
+    // 8b. Resume continues exactly that conversation (not whichever ran last in the folder), on the account it ran on
+    const resumeBtn = `#claude-search-panel .cs-card[data-id="${SMALL}"] [data-act="resume"]`;
+    const newSessionAfter = async (known, what) => waitFor(async () => (await A.get("/api/sessions")).find((s) => !known.has(s.id)), 10000, what);
+    // Resuming switches the sidebar to Files; reopen Claude Search before each use
+    const openSearch = async () => { await page.click("#ab-claude"); await page.waitForSelector(resumeBtn, { state: "visible" }); };
+    const idsNow = async () => new Set((await A.get("/api/sessions")).map((s) => s.id));
+    let known = await idsNow();
+    await openSearch();
+    await page.click(resumeBtn);
+    const plain = await newSessionAfter(known, "resume session");
+    ok(plain.launchCommand.includes(`--resume ${SMALL}`) && !plain.launchCommand.includes("--continue"), "Resume runs --resume <conversation id>, not --continue: " + plain.launchCommand);
+    ok(plain.claudeAccountId === null, "a conversation that ran on no account resumes on Default");
+    // Seed: a conversation that ran on a Claude account (the server remembers it once the session is linked)
+    const acct = await A.send("POST", "/api/claude-accounts", { name: "Acme", token: "sk-ant-oat01-" + "Acme_Token-".repeat(4) + "0001" });
+    const seeded = await A.send("POST", "/api/sessions", { name: "seed", command: `claude --resume ${SMALL}`, claudeAccount: acct.body.id });
+    await waitFor(async () => (await A.get("/api/sessions")).find((s) => s.id === seeded.body.id)?.claudeSessionId === SMALL, 15000, "seed link");
+    await A.send("DELETE", `/api/sessions/${seeded.body.id}`);
+    known = await idsNow();
+    await openSearch();
+    await page.click(resumeBtn);
+    const onAcct = await newSessionAfter(known, "resume on account");
+    ok(onAcct.launchCommand.includes(`--resume ${SMALL}`) && onAcct.claudeAccountId === acct.body.id, "Resume starts on the account the conversation ran on");
+    await openSearch();
+    await page.click(`#claude-search-panel .cs-card[data-id="${SMALL}"]`, { button: "right" });
+    ok(await page.locator(".ctx-menu .ctx-item", { hasText: "Resume conversation" }).count() > 0, "search card context menu says Resume conversation");
+    known = await idsNow();
+    await page.locator(".ctx-menu .ctx-item", { hasText: "Resume conversation" }).click();
+    const viaMenu = await newSessionAfter(known, "resume via menu");
+    ok(viaMenu.launchCommand.includes(`--resume ${SMALL}`) && viaMenu.claudeAccountId === acct.body.id, "the context-menu Resume also resumes that conversation on its account");
 
     // 9. Session context menu entry
     await page.click("#ab-sessions");

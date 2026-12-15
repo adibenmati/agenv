@@ -5,7 +5,7 @@
 import { api, esc, ago, short, fname } from "./util.js";
 
 let panelEl = null;
-let _onResumeSession = null;  // (cwd, command) => {}
+let _onResumeSession = null;  // (cwd, command, conversationId) => {}
 let _onOpenInTerminal = null; // (cwd) => {}
 let _showContextMenu = null;
 let _onForkConversation = null; // (conversationId, cwd) => {}
@@ -425,7 +425,7 @@ function handleClick(e) {
 
     if (act === "resume" && s) {
       const cwd = s.cwd || s.projectPath;
-      if (_onResumeSession) _onResumeSession(cwd, "claude --continue");
+      if (_onResumeSession) _onResumeSession(cwd, null, s.id);
       return;
     }
     if (act === "fork" && s) {
@@ -513,7 +513,7 @@ function handleContextMenu(e) {
 
   const cwd = s.cwd || s.projectPath;
   _showContextMenu(e.clientX, e.clientY, [
-    { label: "Resume Agent (--continue)", action: "resume", handler() { if (_onResumeSession) _onResumeSession(cwd, "claude --continue"); } },
+    { label: "Resume conversation", action: "resume", handler() { if (_onResumeSession) _onResumeSession(cwd, null, s.id); } },
     { label: "Fork conversation", action: "fork", handler() { if (_onForkConversation) _onForkConversation(s.id, cwd); } },
     { label: "Make agent from this\u2026", action: "make-agent", handler() { if (_onMakeAgent) _onMakeAgent(s.id, cwd); } },
     { label: "Open Terminal in Folder", action: "open-dir", handler() { if (_onOpenInTerminal) _onOpenInTerminal(cwd); } },
