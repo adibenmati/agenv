@@ -131,6 +131,7 @@ const SKIPPED = {
   "GET /api/sessions/resolve": "no baseline; covered by test/session-control-api.test.js",
   "GET /api/sessions/:id/output": "no baseline; covered by test/session-control-api.test.js",
   "POST /api/sessions/:id/input": "types into a live shell; covered by test/session-control-api.test.js",
+  "POST /api/claude/mcp-install": "runs the claude CLI and edits the user's Claude config; covered by test/mcp-install-api.test.js",
 };
 
 module.exports = { calls, SKIPPED };

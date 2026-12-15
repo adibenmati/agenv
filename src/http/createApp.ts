@@ -6,6 +6,7 @@ import { agentsRouter } from "./routes/agents";
 import { messagesRouter } from "./routes/messages";
 import { claudeRouter } from "./routes/claude";
 import { claudeAccountsRouter } from "./routes/claudeAccounts";
+import { mcpRouter } from "./routes/mcp";
 import { filesRouter } from "./routes/files";
 import { gitRouter } from "./routes/git";
 import { ngrokRouter } from "./routes/ngrok";
@@ -43,6 +44,7 @@ export function createApp(d: AppDeps): express.Express {
   app.use(systemRouter(d));
   app.use(claudeRouter(d));
   app.use(claudeAccountsRouter(d));
+  app.use(mcpRouter(d));
   app.use(agentsRouter(d));
   app.use(routinesRouter(d));
   app.use(messagesRouter(d));

@@ -892,6 +892,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 .acct-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .acct-btn.danger:hover{border-color:var(--red);color:var(--red)}
 .acct-add{display:flex;gap:6px;padding-top:10px}
+.mcp-result{font-size:10px;line-height:1.5;padding-top:6px;color:var(--text3);word-break:break-word}
+.mcp-result.err{color:var(--red)}
 .sp-account-select{background:var(--bg3);border:1px solid var(--border);border-radius:3px;color:var(--text);font-family:var(--font);font-size:10px;padding:1px 4px;max-width:130px}
 .sp-account-note{font-size:9px;color:var(--text3);margin-left:6px}
 .ctx-item.has-sub{position:relative}
@@ -1477,6 +1479,10 @@ textarea.ask-msg{resize:vertical;font-family:var(--font)}
     <div class="settings-group">
       <h3>Claude accounts</h3>
       <div id="claude-accounts-settings"></div>
+    </div>
+    <div class="settings-group">
+      <h3>Claude Code MCP</h3>
+      <div id="mcp-install-settings"></div>
     </div>
     <div class="settings-group">
       <h3>System</h3>

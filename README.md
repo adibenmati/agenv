@@ -112,6 +112,26 @@ agenv send reviewer "please check the diff in src/api"
 
 The text is typed into the target's terminal as if you had typed it, with a note of who sent it and how to answer (`agenv send <sender> "..."`), so the target replies the same way. If the target is busy printing, the message waits and goes in when it has been quiet for a moment (up to 5 minutes, then it fails). A closed session, or one with no agent CLI running (a plain shell would run the text as a command), is refused with a clear error. At most 30 messages per 10 minutes from one session to another (a loop breaker); the **Messages** panel (envelope button) shows the log and lets you message a session yourself. The same panel can also **run a command in many sessions at once**: pick all sessions or a session group (subgroups included), type e.g. `/remote-control`, and agenv types it into each open terminal and presses Enter (optionally only sessions running an agent CLI). Only the logged-in UI can do this; a session's own token cannot. Session tokens only work on the messaging routes; messages are not stored on disk. Tell your agents about it in their `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`, or just say "use `agenv send`".
 
+### Let Claude manage agenv sessions
+`agenv mcp` is a stdio MCP server that lets Claude Code see and drive your agenv terminals. Register it once, for all your projects:
+
+```
+claude mcp add --scope user agenv -- agenv mcp
+```
+
+Or open **Settings** and press **Add to Claude Code** under *Claude Code MCP*; agenv registers itself with the absolute paths of its own Node and `cli.js`, replacing an earlier entry. Restart running Claude Code sessions afterwards. The server talks to the agenv that is running on this machine (start agenv first); inside an agenv terminal, messages it sends go out as that session.
+
+| Tool | What it does |
+|------|--------------|
+| `list_sessions` | List sessions: id, name, folder, tool, state (busy/idle), group, Claude account |
+| `read_output` | Read the last lines of a session's terminal output |
+| `create_session` | Open a new session in a folder, optionally running a command, with a name and a Claude account |
+| `send_message` | Message the agent CLI in a session (typed in once it is idle) |
+| `type_input` | Type raw text into a session's terminal, optionally pressing Enter |
+| `broadcast` | Message every agent session, or one group of them |
+| `rename_session` | Rename a session |
+| `close_session` | Close a session (not the one Claude itself runs in) |
+
 ### Desktop app
 When Electron is installed globally (`npm i -g electron`), `agenv` launches as a native desktop app with OS-level keyboard shortcuts and window management. The server runs internally on localhost — no exposed port.
 

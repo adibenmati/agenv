@@ -19,6 +19,7 @@ import { messagesPanel } from "./modules/messages.js";
 import * as claudeMd from "./modules/claudemd.js";
 import * as promptLib from "./modules/prompts.js";
 import * as claudeAccounts from "./modules/accounts.js";
+import { renderMcpInstall } from "./modules/mcp-install.js";
 import { initSTT, toggleSTT, isSTTListening, isSTTSupported } from "./modules/stt.js";
 
 // ---------------------------------------------------------------------------
@@ -512,6 +513,7 @@ claudeAccounts.init({
   },
 });
 claudeAccounts.renderSettings($("claude-accounts-settings"));
+renderMcpInstall($("mcp-install-settings"));
 // Closing a sign-in tab abandons that sign-in: its temporary session would be left running out of sight.
 tabs.onTabClosed((sids) => {
   for (const sid of sids) {
