@@ -16,14 +16,22 @@ interface Outcome { code: number | null; stdout: string; stderr: string; spawnCo
 function runOnce(bin: string, args: string[]): Promise<Outcome> {
   const isJs = /\.js$/i.test(bin);
   return new Promise((resolve) => {
-    execFile(isJs ? process.execPath : bin, isJs ? [bin, ...args] : args,
-      { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
-        if (!err) return resolve({ code: 0, stdout, stderr });
-        const e = err as NodeJS.ErrnoException & { killed?: boolean };
-        if (typeof e.code === "string") return resolve({ code: null, stdout, stderr, spawnCode: e.code, message: e.message });
-        resolve({ code: typeof e.code === "number" ? e.code : null, stdout, stderr, message: e.killed ? `timed out after ${TIMEOUT_MS / 1000} s` : e.message });
-      });
+    const spawnFailed = (e: NodeJS.ErrnoException): void => resolve({ code: null, stdout: "", stderr: "", spawnCode: e.code, message: e.message });
+    try {
+      execFile(isJs ? process.execPath : bin, isJs ? [bin, ...args] : args,
+        { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+          if (!err) return resolve({ code: 0, stdout, stderr });
+          const e = err as NodeJS.ErrnoException & { killed?: boolean };
+          if (typeof e.code === "string") return resolve({ code: null, stdout, stderr, spawnCode: e.code, message: e.message });
+          resolve({ code: typeof e.code === "number" ? e.code : null, stdout, stderr, message: e.killed ? `timed out after ${TIMEOUT_MS / 1000} s` : e.message });
+        });
+    } catch (e) { spawnFailed(e as NodeJS.ErrnoException); }   // a .cmd/.bat without a shell throws EINVAL synchronously
   });
+}
+
+/** The `claude mcp add` arguments. Under Electron-as-node the registered command only works as node with ELECTRON_RUN_AS_NODE set. */
+export function mcpAddArgs(execPath: string, cliJs: string, electron: boolean): string[] {
+  return ["mcp", "add", "--scope", "user", "agenv", ...(electron ? ["-e", "ELECTRON_RUN_AS_NODE=1"] : []), "--", execPath, cliJs, "mcp"];
 }
 
 /** Runs the claude CLI (no shell). On Windows an npm `claude.cmd` wrapper cannot be spawned directly, so it is retried through its cli.js. */
@@ -42,7 +50,7 @@ export function mcpRouter(d: AppDeps): Router {
     if (!fs.existsSync(CLI_JS)) throw new HttpError(500, "agenv's cli.js was not found", { ok: false, error: "agenv's cli.js was not found" });
     // Replace an earlier registration (it may point at an old install); not being registered yet is fine.
     await runClaude(["mcp", "remove", "--scope", "user", "agenv"]);
-    const command = ["mcp", "add", "--scope", "user", "agenv", "--", process.execPath, CLI_JS, "mcp"];
+    const command = mcpAddArgs(process.execPath, CLI_JS, !!process.versions.electron);
     const out = await runClaude(command);
     if (out.code !== 0) {
       const error = out.stderr.trim() || out.stdout.trim() || out.message || "claude mcp add failed";
