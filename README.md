@@ -135,6 +135,9 @@ Or open **Settings** and press **Add to Claude Code** under *Claude Code MCP*; a
 ### Dictation
 Click the mic in the status bar to talk instead of type: your speech is typed into the active pane (without Enter). It is transcribed locally with Whisper, so nothing leaves your machine. The first use downloads the speech model once (roughly 200 MB for Base on a machine with a GPU, less on others); after that it works offline. Pick the model and language in Settings.
 
+### Hebrew and Arabic (right-to-left)
+Command-line tools have no real right-to-left support. Press **RTL** in a pane's header to force it for that session, in Claude Code or any other CLI: Hebrew and Arabic lines then start at the right edge, with bullets and numbers on the right; English lines and tables stay as they are. Agenv remembers the choice per session in this browser. While it is on, selecting text or clicking a link on a right-to-left line can hit the wrong characters, so turn it off to copy. To write mixed Hebrew and English comfortably, use the writing box (the pencil next to it, or Ctrl+Shift+K).
+
 ### Desktop app
 When Electron is installed globally (`npm i -g electron`), `agenv` launches as a native desktop app with OS-level keyboard shortcuts and window management. The server runs internally on localhost — no exposed port.
 

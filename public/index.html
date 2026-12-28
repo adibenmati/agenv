@@ -322,7 +322,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 .compose-actions{display:flex;gap:4px}
 .compose-btn{background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px}
 .compose-send{background:var(--accent);color:#fff;border-color:transparent}
-.ph-compose{margin-left:auto;background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:0 4px;line-height:1}
+.ph-rtl{margin-left:auto;background:none;border:1px solid transparent;border-radius:3px;color:var(--text3);cursor:pointer;font-size:9px;font-weight:700;letter-spacing:.3px;padding:1px 4px;line-height:1}
+.ph-rtl:hover{color:var(--text)}
+.ph-rtl.on{color:var(--accent);border-color:var(--accent)}
+.ph-compose{background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:0 4px;line-height:1}
 .ph-compose:hover{color:var(--text)}
 .ph-compose+.ph-status{margin-left:4px}
 .pane-header{display:flex;align-items:center;gap:6px;padding:2px 8px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:10px;color:var(--text3);flex-shrink:0;min-height:22px;user-select:none;cursor:default}
@@ -338,6 +341,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 /* Terminal cells stay in the order xterm drew them (programs or bidi.js already ordered right-to-left text). With a
    font whose Hebrew letters are one cell wide (Cascadia Code), xterm draws a run as one span, which the browser would flip. */
 .xterm .xterm-rows span{direction:ltr;unicode-bidi:bidi-override}
+.xterm .xterm-rows>.row-rtl{text-align:right}
 .term-ghost{position:absolute;pointer-events:none;color:var(--text3);opacity:.5;font-family:'Cascadia Code','Fira Code','Consolas','Monaco',monospace;white-space:pre;z-index:5;display:none;padding:0;letter-spacing:0}
 
 /* ===== BOTTOM PANEL (integrated terminal) ===== */

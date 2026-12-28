@@ -6,7 +6,7 @@ import { uid, tIcon, fname, esc, api } from "./util.js";
 import { groupColorOfSession } from "./sessions.js";
 import * as accounts from "./accounts.js";
 import { makeLeaf, allLeaves, firstLeaf, leafCount, renderTree, splitNode, closeNode, initDividerResize, findNeighborPane, findLeafByPane, insertBeside, nearestSide } from "./layout.js";
-import { createTerminal, destroyTerminal, focusTerminal, fitTerminal, fitAllTerminals, detachTerminal, reattachTerminal, getTerminal } from "./terminal.js";
+import { createTerminal, destroyTerminal, focusTerminal, fitTerminal, fitAllTerminals, detachTerminal, reattachTerminal, getTerminal, isRtl } from "./terminal.js";
 
 // Simple error display
 function showError(msg) {
@@ -1090,6 +1090,8 @@ function updatePaneHeader(paneId, headerEl, sessionId) {
     html += `<span class="ph-analytics">$${a.estimatedCost.toFixed(3)}</span>`;
   }
 
+  const rtl = isRtl(sessionId);
+  html += `<button class="ph-rtl${rtl ? " on" : ""}" data-pane-id="${esc(paneId)}" aria-pressed="${rtl}" title="${rtl ? "Right-to-left is on: Hebrew and Arabic lines read from the right. Click to turn it off." : "Force right-to-left: show Hebrew and Arabic lines from the right, in any CLI"}">RTL</button>`;
   html += `<button class="ph-compose" data-pane-id="${esc(paneId)}" title="Write a message: Hebrew and English with real right-to-left (Ctrl+Shift+K)">&#9998;</button>`;
   html += `<span class="ph-status ${status}"></span>`;
   headerEl.innerHTML = html;

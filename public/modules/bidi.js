@@ -67,9 +67,109 @@ export function visualOrder(units, opts = {}) {
   return order;
 }
 
-/** Put one rendered xterm row (a div of spans) in visual order. Rows without right-to-left text are left alone. */
-export function fixRow(row) {
-  if (!row || !RTL.test(row.textContent || "")) return;
+// ---- Forced right-to-left (the RTL button on a pane) ----
+
+const BOX_LINE = /[\u2500-\u257F]/;            // table borders and divider lines: moving their cells would break them
+const PAIRS = { "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "<": ">", ">": "<", "«": "»", "»": "«" };
+const NUM_MARK = /^[%$€£₪°#]$/;
+const NOT_A_START = /^[.,:;!?)\]}…%]$/;          // no sentence starts with these
+// What a CLI puts before a line's text: indentation, then a bullet or a number, then a space.
+const LINE_PREFIX = /^\s*(?:(?:[●⏺•◦▪‣∙·*✻✽✶✢✳○◯☐☒✔✓✗❯›>\-–+]|\d{1,3}[.)]) |⎿ {1,2})?/u;
+
+/** Embedding levels of a line in logical order whose direction is right-to-left: odd reads right to left. */
+function rtlLevels(units) {
+  const n = units.length;
+  const t = units.map(strongType);
+  let prevStrong = "R";
+  for (let i = 0; i < n; i++) {
+    if (t[i] === "R" || t[i] === "L") prevStrong = t[i];
+    else if (t[i] === "D") t[i] = prevStrong === "L" ? "L" : "AN";
+  }
+  const isNum = (i) => i >= 0 && i < n && DIGIT.test(units[i].charAt(0));
+  for (let i = 0; i < n; i++) {
+    if (t[i] !== "N") continue;
+    if (isNum(i - 1) && isNum(i + 1) && NUM_SEP.test(units[i])) t[i] = t[i - 1];
+    else if (NUM_MARK.test(units[i]) && (isNum(i - 1) || isNum(i + 1))) t[i] = t[isNum(i - 1) ? i - 1 : i + 1];
+  }
+  for (let i = 0; i < n; ) {
+    if (t[i] !== "N") { i++; continue; }
+    let j = i;
+    while (j < n && t[j] === "N") j++;
+    const dir = i > 0 && j < n && t[i - 1] === "L" && t[j] === "L" ? "L" : "R";
+    for (let k = i; k < j; k++) t[k] = dir;
+    i = j;
+  }
+  return t.map((x) => (x === "R" ? 1 : 2));
+}
+
+/** Indices of a right-to-left line's cells from left to right on screen. */
+function rtlOrder(levels) {
+  const n = levels.length;
+  const order = levels.map((_, i) => i).reverse();
+  for (let i = 0; i < n; ) {
+    if (levels[order[i]] < 2) { i++; continue; }
+    let j = i;
+    while (j < n && levels[order[j]] === 2) j++;
+    order.splice(i, j - i, ...order.slice(i, j).reverse());
+    i = j;
+  }
+  return order;
+}
+
+const firstStrong = (units) => units.map(strongType).find((t) => t === "R" || t === "L");
+const pick = (units, order) => order.map((i) => units[i]);
+
+/**
+ * The logical order of a line its program already put in visual order, each line with the direction of its first letter
+ * (what Claude Code does). Undoing the reordering is the same reordering again; which direction the line had is told by
+ * what makes sense as its beginning. When both do, the line is taken as right-to-left.
+ */
+function undoSelfOrder(units) {
+  const asRtl = rtlOrder(rtlLevels(units));
+  const r = pick(units, asRtl);
+  const start = r.find((u) => u.trim());
+  if (firstStrong(r) === "R" && !(start && NOT_A_START.test(start))) return asRtl;
+  const asLtr = visualOrder(units);
+  return firstStrong(pick(units, asLtr)) === "L" ? asLtr : asRtl;
+}
+
+/**
+ * A row laid out right to left: its cells from left to right as `{ i, text }` (`i` is the index in `units`, `text` has
+ * brackets mirrored where the text runs right to left), or null when the row is to be left alone (no right-to-left
+ * text, or a table or divider line). `o.selfOrdered`: the program already orders right-to-left text itself, so its
+ * bullets and indentation stand on the left of a line in visual order. `o.cursor`: the index of the cursor's cell.
+ */
+export function rtlRow(units, o = {}) {
+  const line = units.join("");
+  if (!RTL.test(line) || BOX_LINE.test(line)) return null;
+  const lay = (idx) => {
+    const text = pick(units, idx);
+    const levels = rtlLevels(text);
+    return rtlOrder(levels).map((k) => ({ i: idx[k], text: (levels[k] === 1 && PAIRS[text[k]]) || text[k] }));
+  };
+  let end = units.length;
+  while (end > 0 && !units[end - 1].trim() && end - 1 !== o.cursor) end--;
+  const range = (a, b) => Array.from({ length: b - a }, (_, k) => a + k);
+  const blanks = range(end, units.length).map((i) => ({ i, text: units[i] }));
+  if (!o.selfOrdered) return [...blanks, ...lay(range(0, end))];
+  // One string per cell and no marks in a prefix, so its length counts cells.
+  let from = [...LINE_PREFIX.exec(line)[0]].length;
+  if (Number.isInteger(o.cursor) && o.cursor < from) from = o.cursor;
+  const body = range(from, end);
+  return [...blanks, ...lay(undoSelfOrder(pick(units, body)).map((k) => body[k])), ...lay(range(0, from))];
+}
+
+/** Is this cell where the cursor is? Claude Code hides the terminal's cursor and draws its own, a cell in inverse. */
+const isCursor = (el) => !!el.classList && (el.classList.contains("xterm-cursor") || el.classList.contains("xterm-bg-257"));
+
+/**
+ * Put one rendered xterm row (a div of spans) in visual order. Rows without right-to-left text are left alone.
+ * `rtl` ({ selfOrdered }) lays the row out right to left, from the right edge, instead.
+ */
+export function fixRow(row, rtl = null) {
+  if (!row) return;
+  row.classList.remove("row-rtl");
+  if (!RTL.test(row.textContent || "")) return;
   const cells = [];
   for (const node of [...row.childNodes]) {
     const text = node.textContent || "";
@@ -88,22 +188,38 @@ export function fixRow(row) {
       cells.push({ el: s, text: p });
     }
   }
+  if (rtl) {
+    const at = cells.findIndex((c) => isCursor(c.el));
+    const laid = rtlRow(cells.map((c) => c.text.replace(/\u00a0/g, " ")), { selfOrdered: rtl.selfOrdered, cursor: at >= 0 ? at : undefined });
+    if (laid) {
+      for (const c of laid) if (PAIRS[c.text]) cells[c.i].el.textContent = c.text;
+      row.replaceChildren(...laid.map((c) => cells[c.i].el));
+      row.classList.add("row-rtl");
+      return;
+    }
+    if (rtl.selfOrdered) return;
+  }
   const cursor = cells.findIndex((c) => c.el.classList && c.el.classList.contains("xterm-cursor"));
   const order = visualOrder(cells.map((c) => c.text), { cursor: cursor >= 0 ? cursor : undefined });
   row.replaceChildren(...order.map((i) => cells[i].el));
 }
 
 /**
- * Keep a terminal's rows in visual order after every render. `enabled()` is asked on each render: it is false while
- * the session runs a program that orders right-to-left text itself. Returns the disposable.
+ * Keep a terminal's rows in visual order after every render. Both are asked on each render: `enabled()` is false while
+ * the session runs a program that orders right-to-left text itself, `forced()` is true while its rows are to be laid
+ * out right to left. Returns the disposable.
  */
-export function attachBidi(term, enabled = () => true) {
+export function attachBidi(term, enabled = () => true, forced = () => false) {
   return term.onRender(({ start, end }) => {
-    if (!enabled()) return;
+    const reorder = enabled();
+    const rtl = forced() ? { selfOrdered: !reorder } : null;
     const rows = term.element && term.element.querySelector(".xterm-rows");
     if (!rows) return;
     for (let i = start; i <= end; i++) {
-      try { fixRow(rows.children[i]); } catch {}
+      try {
+        if (reorder || rtl) fixRow(rows.children[i], rtl);
+        else rows.children[i].classList.remove("row-rtl");
+      } catch {}
     }
   });
 }

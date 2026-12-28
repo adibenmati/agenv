@@ -70,6 +70,32 @@ const freePort = () => new Promise((res) => { const s = net.createServer().liste
     const merged = await page.evaluate(() => [...document.querySelectorAll("#workspace-area .xterm-rows span")].some((e) => e.textContent.includes("ידבע")));
     ok(merged, "the font makes xterm draw the Hebrew as one element");
     ok((await drawnRows()).some((r) => r.startsWith("ידבע")), "and the browser does not flip it");
+    // The RTL button: the same row from the right edge, remembered over a reload, and back to normal when switched off.
+    const forced = () => page.evaluate(() => {
+      const row = [...document.querySelectorAll("#workspace-area .xterm-rows > div")].find((r) => r.textContent.startsWith("ידבע") || r.classList.contains("row-rtl") && r.textContent.trim() === "ידבע");
+      const b = document.querySelector("#workspace-area .ph-rtl");
+      if (!row || !b) return null;
+      const box = row.getBoundingClientRect(), last = row.lastElementChild.getBoundingClientRect();
+      return { right: Math.abs(box.right - last.right) < 2, on: b.classList.contains("on") && b.getAttribute("aria-pressed") === "true" };
+    });
+    const same = (a, right, on) => !!a && a.right === right && a.on === on;
+    let st = await forced();
+    ok(same(st, false, false), "RTL is off to begin with " + JSON.stringify(st));
+    await page.click("#workspace-area .ph-rtl");
+    await sleep(400);
+    st = await forced();
+    ok(same(st, true, true), "the RTL button moves Hebrew lines to the right edge " + JSON.stringify(st));
+    ok((await drawnRows()).some((r) => r.trim() === "ידבע"), "with the letters in the same order");
+    ok((await page.evaluate(() => [...document.querySelectorAll("#workspace-area .xterm-rows > div")].filter((r) => /Welcome to Claude Code/.test(r.textContent)).every((r) => !r.classList.contains("row-rtl")))), "English lines stay on the left");
+    await page.reload();
+    await page.waitForSelector("#workspace-area .xterm");
+    await sleep(2000);
+    st = await forced();
+    ok(same(st, true, true), "it is still on after a reload " + JSON.stringify(st));
+    await page.click("#workspace-area .ph-rtl");
+    await sleep(400);
+    st = await forced();
+    ok(same(st, false, false), "and pressing it again switches it off " + JSON.stringify(st));
     const dir = await page.evaluate(() => { const t = document.createElement("textarea"); document.body.appendChild(t); const v = getComputedStyle(t).unicodeBidi; t.remove(); return v; });
     ok(dir === "plaintext", "text boxes take their direction from what is typed");
   } catch (e) { console.log("FAIL " + e.message); process.exitCode = 1; }

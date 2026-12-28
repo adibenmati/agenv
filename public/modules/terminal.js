@@ -82,6 +82,25 @@ export function setCallbacks(cbs) {
 // terminals without bidi support, so reordering its rows again would mirror them back.
 const SELF_BIDI_TOOLS = new Set(["claude"]);
 
+// Sessions whose terminal is forced right-to-left (the RTL button on a pane), remembered in this browser.
+const RTL_KEY = "tl-rtlSessions";
+let rtlSessions = new Set();
+try { rtlSessions = new Set((JSON.parse(localStorage.getItem(RTL_KEY) || "[]") || []).map(String)); } catch {}
+
+export function isRtl(sessionId) { return rtlSessions.has(String(sessionId)); }
+
+/** Turn forced right-to-left on or off for a session and redraw its panes. Returns the new state. */
+export function toggleRtl(sessionId) {
+  const id = String(sessionId);
+  const on = !rtlSessions.delete(id);
+  if (on) rtlSessions.add(id);
+  try { localStorage.setItem(RTL_KEY, JSON.stringify([...rtlSessions].slice(-500))); } catch {}
+  for (const entry of paneTerminals.values()) {
+    if (String(entry.sessionId) === id && entry.term) { try { entry.term.refresh(0, entry.term.rows - 1); } catch {} }
+  }
+  return on;
+}
+
 let termFontSize = 14;
 
 /** Set the font size of every open terminal and of the ones created later. */
@@ -313,7 +332,7 @@ function openTerm(entry, mountEl) {
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon());
   term.open(mountEl);
-  attachBidi(term, () => !SELF_BIDI_TOOLS.has(entry.tool || (_toolOf && _toolOf(entry.sessionId))));
+  attachBidi(term, () => !SELF_BIDI_TOOLS.has(entry.tool || (_toolOf && _toolOf(entry.sessionId))), () => isRtl(entry.sessionId));
   entry.term = term;
   entry.fitAddon = fit;
   entry.mountEl = mountEl;

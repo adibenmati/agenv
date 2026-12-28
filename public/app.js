@@ -1,7 +1,7 @@
 // app.js — main application orchestrator
 import { $, setToken, api, esc, short, tIcon, ago, fname, askText } from "./modules/util.js";
 import { allLeaves } from "./modules/layout.js";
-import { refreshAllTerminals, setCallbacks, getTerminal, sendInput, pasteText, smartPaste, createTerminal as createTerm, setFontSize as setTermFontSize, fitAllTerminals, destroyTerminal, getCommandHistory } from "./modules/terminal.js";
+import { refreshAllTerminals, setCallbacks, getTerminal, sendInput, pasteText, smartPaste, createTerminal as createTerm, setFontSize as setTermFontSize, fitAllTerminals, destroyTerminal, getCommandHistory, focusTerminal, toggleRtl } from "./modules/terminal.js";
 import * as tabs from "./modules/tabs.js";
 import * as compose from "./modules/compose.js";
 import * as sidebar from "./modules/sidebar.js";
@@ -2117,6 +2117,20 @@ if (RT.sessions && RT.sessions.length) {
   }
   showDashboard();
 })();
+
+// The RTL button on a pane header forces that session's Hebrew and Arabic lines right to left.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".ph-rtl");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const paneId = b.dataset.paneId;
+  const entry = getTerminal(paneId);
+  if (!entry) return;
+  toggleRtl(entry.sessionId);
+  tabs.updateStatusIndicators();   // every pane of the session shows the new state
+  focusTerminal(paneId);
+});
 
 // The ✎ button on a pane header opens that pane's writing box.
 document.addEventListener("click", (e) => {
