@@ -20,8 +20,22 @@ const freePort = () => new Promise((res) => { const s = net.createServer().liste
   page.on("pageerror", (e) => errors.push(e.message));
   const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) process.exitCode = 1; };
   const rows = () => page.evaluate(() => [...document.querySelectorAll("#workspace-area .xterm-rows > div")].map((r) => r.textContent.replace(/\u00a0/g, " ")));
+  // The rows as they look: characters sorted by where they are drawn. (textContent misses what the browser reorders.)
+  const drawnRows = () => page.evaluate(() => [...document.querySelectorAll("#workspace-area .xterm-rows > div")].map((row) => {
+    const got = [];
+    const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode()); ) for (let i = 0; i < n.length; i++) {
+      const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+      got.push([r.getBoundingClientRect().left, n.data[i]]);
+    }
+    return got.sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("").replace(/\u00a0/g, " ");
+  }));
   try {
     await page.goto(`http://127.0.0.1:${port}/?token=T`);
+    // A terminal font whose Hebrew letters are exactly one cell wide, as in Cascadia Code: xterm then draws a whole
+    // Hebrew run as one element, which the browser must not reorder.
+    await page.addStyleTag({ content: "@font-face{font-family:'Cascadia Code';src:local('Courier New'),local('Liberation Mono')}" });
+    await page.evaluate(() => document.fonts.load("14px 'Cascadia Code'", "שלום abc"));
     await page.click("text=Session 0");
     await page.waitForSelector("#workspace-area .xterm");
     await sleep(1500);
@@ -31,6 +45,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer().liste
     await page.keyboard.press("Enter");
     await sleep(1200);
     ok((await rows()).some((r) => r.startsWith("םלוע םולש hello 123")), "and so does Hebrew the terminal prints");
+    ok((await drawnRows()).some((r) => r.startsWith("םלוע םולש hello 123")), "and it is drawn that way on screen");
     await page.keyboard.type("echo שלום");
     await sleep(600);
     const around = await page.evaluate(() => {
@@ -52,6 +67,9 @@ const freePort = () => new Promise((res) => { const s = net.createServer().liste
     await page.keyboard.press("Enter");
     await sleep(1200);
     ok((await rows()).some((r) => r.startsWith("ידבע")), "in a Claude Code session the text is shown as Claude wrote it");
+    const merged = await page.evaluate(() => [...document.querySelectorAll("#workspace-area .xterm-rows span")].some((e) => e.textContent.includes("ידבע")));
+    ok(merged, "the font makes xterm draw the Hebrew as one element");
+    ok((await drawnRows()).some((r) => r.startsWith("ידבע")), "and the browser does not flip it");
     const dir = await page.evaluate(() => { const t = document.createElement("textarea"); document.body.appendChild(t); const v = getComputedStyle(t).unicodeBidi; t.remove(); return v; });
     ok(dir === "plaintext", "text boxes take their direction from what is typed");
   } catch (e) { console.log("FAIL " + e.message); process.exitCode = 1; }

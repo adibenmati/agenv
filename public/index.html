@@ -335,6 +335,9 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[content
 .ph-status.error{background:var(--red)}
 .ph-status.idle{background:var(--text3)}
 .ph-analytics{font-size:9px;color:var(--purple);margin-left:4px}
+/* Terminal cells stay in the order xterm drew them (programs or bidi.js already ordered right-to-left text). With a
+   font whose Hebrew letters are one cell wide (Cascadia Code), xterm draws a run as one span, which the browser would flip. */
+.xterm .xterm-rows span{direction:ltr;unicode-bidi:bidi-override}
 .term-ghost{position:absolute;pointer-events:none;color:var(--text3);opacity:.5;font-family:'Cascadia Code','Fira Code','Consolas','Monaco',monospace;white-space:pre;z-index:5;display:none;padding:0;letter-spacing:0}
 
 /* ===== BOTTOM PANEL (integrated terminal) ===== */
